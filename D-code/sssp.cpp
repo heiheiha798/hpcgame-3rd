@@ -65,7 +65,7 @@ CSRGraph build_csr_atomic(uint32_t n, uint32_t m, uint32_t *edges) {
     return g;
 }
 
-// Build method B: Lock-free with thread-local histogram (better for Test2, Test3, Test4)
+// Build method B: Optimized lock-free with reduced memory and allocations
 CSRGraph build_csr_lockfree(uint32_t n, uint32_t m, uint32_t *edges) {
     double t_start = omp_get_wtime();
     CSRGraph g(n, m);
@@ -104,70 +104,60 @@ CSRGraph build_csr_lockfree(uint32_t n, uint32_t m, uint32_t *edges) {
 
     double t_alloc = omp_get_wtime();
 
-    // Phase 3: Lock-free fill using thread-private histogram method
-    // Step 3.1: First pass - each thread counts degrees for its chunk and stores in thread-local array
-    std::vector<uint32_t*> thread_local_deg(nt);
+    // Phase 3: Optimized lock-free fill using single unified buffer
+    // Allocate unified buffer: tls_buf[tid * n + u] for all thread-local data
+    // Reduces memory from 3*nt*n to 1*nt*n and allocation from nt*new to 1*malloc
+    uint32_t *tls_buf = (uint32_t*)calloc(nt * n, sizeof(uint32_t));
+    if (!tls_buf) {
+        fprintf(stderr, "Failed to allocate tls_buf\n");
+        exit(1);
+    }
 
+    // Step 3.1: First pass - count degrees into thread-local buffers
     #pragma omp parallel
     {
         int tid = omp_get_thread_num();
+        uint32_t *my_buf = &tls_buf[tid * n];
         uint32_t chunk_size = (m + nt - 1) / nt;
         uint32_t start = tid * chunk_size;
         uint32_t end = (start + chunk_size < m) ? start + chunk_size : m;
 
-        // Allocate and initialize thread-local degree array
-        thread_local_deg[tid] = new uint32_t[n]();
-        uint32_t *local_deg = thread_local_deg[tid];
-
         for (uint32_t i = start; i < end; i++) {
-            local_deg[edges[i * 3]]++;
+            my_buf[edges[i * 3]]++;
         }
     }
 
-    // Step 3.2: Calculate prefix sum to get thread starting positions
-    std::vector<uint32_t*> thread_start_pos(nt);
-    for (int tid = 0; tid < nt; tid++) {
-        thread_start_pos[tid] = new uint32_t[n];
-    }
-
+    // Step 3.2: Convert counts to start positions (in-place transformation)
+    // After this: tls_buf[tid * n + u] = start position for thread tid on node u
     for (uint32_t u = 0; u < n; u++) {
         uint32_t acc = g.off[u];
         for (int tid = 0; tid < nt; tid++) {
-            thread_start_pos[tid][u] = acc;
-            acc += thread_local_deg[tid][u];
+            uint32_t count = tls_buf[tid * n + u];
+            tls_buf[tid * n + u] = acc;
+            acc += count;
         }
     }
 
-    // Step 3.3: Second pass - lock-free parallel fill
+    // Step 3.3: Second pass - lock-free parallel fill using pre-computed positions
     #pragma omp parallel
     {
         int tid = omp_get_thread_num();
+        uint32_t *my_offsets = &tls_buf[tid * n];
         uint32_t chunk_size = (m + nt - 1) / nt;
         uint32_t start = tid * chunk_size;
         uint32_t end = (start + chunk_size < m) ? start + chunk_size : m;
-
-        uint32_t *start_pos = thread_start_pos[tid];
-        uint32_t *local_written = new uint32_t[n]();
 
         for (uint32_t i = start; i < end; i++) {
             uint32_t u = edges[i * 3];
             uint32_t v = edges[i * 3 + 1];
             uint32_t weight = edges[i * 3 + 2];
-
-            uint32_t global_idx = start_pos[u] + local_written[u]++;
-            g.to[global_idx] = v;
-            g.w[global_idx] = weight;
+            uint32_t p = my_offsets[u]++;
+            g.to[p] = v;
+            g.w[p] = weight;
         }
-
-        delete[] local_written;
     }
 
-    // Cleanup temporary arrays
-    for (int tid = 0; tid < nt; tid++) {
-        delete[] thread_local_deg[tid];
-        delete[] thread_start_pos[tid];
-    }
-
+    free(tls_buf);
     delete[] deg;
 
     double t_build = omp_get_wtime();
