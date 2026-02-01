@@ -5,7 +5,7 @@
 
 set -e
 
-CONTAINER_NAME="${1:-d-test}"
+CONTAINER_NAME="${1:-sssp-test}"
 
 echo "========================================"
 echo "  SSSP Test All - 7 Test Cases"

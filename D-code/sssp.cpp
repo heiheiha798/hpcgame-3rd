@@ -28,6 +28,7 @@ struct CSRGraph {
 
 // Build method A: Atomic fill (better for Test1, Test5, Test6, Test7)
 CSRGraph build_csr_atomic(uint32_t n, uint32_t m, uint32_t *edges) {
+    double t_start = omp_get_wtime();
     CSRGraph g(n, m);
 
     // Parallel degree counting
@@ -37,6 +38,8 @@ CSRGraph build_csr_atomic(uint32_t n, uint32_t m, uint32_t *edges) {
         #pragma omp atomic
         deg[edges[i * 3]]++;
     }
+
+    double t_deg = omp_get_wtime();
 
     // Build offset array (serial prefix sum)
     g.off = new uint32_t[n + 1];
@@ -49,6 +52,8 @@ CSRGraph build_csr_atomic(uint32_t n, uint32_t m, uint32_t *edges) {
     g.to = new uint32_t[m];
     g.w = new uint32_t[m];
 
+    double t_alloc = omp_get_wtime();
+
     // Parallel CSR filling
     memcpy(deg, g.off, n * sizeof(uint32_t));
     #pragma omp parallel for
@@ -60,6 +65,10 @@ CSRGraph build_csr_atomic(uint32_t n, uint32_t m, uint32_t *edges) {
         g.to[p] = edges[i * 3 + 1];
         g.w[p] = edges[i * 3 + 2];
     }
+
+    double t_build = omp_get_wtime();
+    fprintf(stderr, "[Build Atomic] degree: %.4fs, offset: %.4fs, fill: %.4fs, total: %.4fs\n",
+            t_deg - t_start, t_alloc - t_deg, t_build - t_alloc, t_build - t_start);
 
     delete[] deg;
     return g;
@@ -257,7 +266,7 @@ void dijkstra_dial(uint32_t n, const uint32_t *off, const uint32_t *to, const ui
         if (!bucket.empty()) {
             std::vector<uint32_t> current;
             current.swap(bucket);
-            bucket.shrink_to_fit();  // 及时释放内存
+            // shrink_to_fit 对 swap 后的空 vector 无意义，移除
 
             uint64_t min_dist = current_bucket * DELTA;
 

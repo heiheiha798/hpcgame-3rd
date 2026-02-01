@@ -4,7 +4,7 @@
 
 set -e
 
-CONTAINER_NAME="d-test"
+CONTAINER_NAME="sssp-test"
 N=1000000
 M=200000000
 SEED=42
