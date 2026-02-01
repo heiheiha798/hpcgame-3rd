@@ -3,6 +3,7 @@
 #include <omp.h>
 #include <cstring>
 #include <algorithm>
+#include <cstdio>
 
 // ============================================================================
 // Common Data Structures
@@ -27,6 +28,7 @@ struct CSRGraph {
 
 // Unified parallel CSR graph building
 CSRGraph build_csr_parallel(uint32_t n, uint32_t m, uint32_t *edges) {
+    double t_start = omp_get_wtime();
     CSRGraph g(n, m);
 
     // Parallel degree counting
@@ -36,6 +38,8 @@ CSRGraph build_csr_parallel(uint32_t n, uint32_t m, uint32_t *edges) {
         #pragma omp atomic
         deg[edges[i * 3]]++;
     }
+
+    double t_deg = omp_get_wtime();
 
     // Build offset array (serial prefix sum)
     g.off = new uint32_t[n + 1];
@@ -47,6 +51,8 @@ CSRGraph build_csr_parallel(uint32_t n, uint32_t m, uint32_t *edges) {
     // Allocate edge arrays
     g.to = new uint32_t[m];
     g.w = new uint32_t[m];
+
+    double t_alloc = omp_get_wtime();
 
     // Parallel CSR filling
     memcpy(deg, g.off, n * sizeof(uint32_t));
@@ -61,6 +67,11 @@ CSRGraph build_csr_parallel(uint32_t n, uint32_t m, uint32_t *edges) {
     }
 
     delete[] deg;
+
+    double t_build = omp_get_wtime();
+    fprintf(stderr, "[Build] degree: %.4fs, offset: %.4fs, fill: %.4fs, total: %.4fs\n",
+            t_deg - t_start, t_alloc - t_deg, t_build - t_alloc, t_build - t_start);
+
     return g;
 }
 
@@ -139,6 +150,8 @@ void dijkstra_csr(uint32_t n, const uint32_t *off, const uint32_t *to, const uin
 // Dial's Algorithm (bucket-based Dijkstra for small integer weights)
 void dijkstra_dial(uint32_t n, const uint32_t *off, const uint32_t *to, const uint32_t *w,
                    uint64_t *dis, uint64_t DELTA, size_t bucket_reserve) {
+    double t_start = omp_get_wtime();
+
     std::vector<std::vector<uint32_t>> buckets;
     buckets.reserve(bucket_reserve);
     buckets.emplace_back();
@@ -178,10 +191,14 @@ void dijkstra_dial(uint32_t n, const uint32_t *off, const uint32_t *to, const ui
         }
         current_bucket++;
     }
+
+    fprintf(stderr, "[Search Dial] time: %.4fs\n", omp_get_wtime() - t_start);
 }
 
 // Parallel Delta-stepping with configurable delta
 void dijkstra_parallel(uint32_t n, const uint32_t *off, const uint32_t *to, const uint32_t *w, uint64_t *dis, uint64_t DELTA, int dedup_threshold, int chunk_size) {
+    double t_start = omp_get_wtime();
+
     std::vector<std::vector<uint32_t>> buckets;
     buckets.reserve(32000);
     buckets.emplace_back();
@@ -236,6 +253,8 @@ void dijkstra_parallel(uint32_t n, const uint32_t *off, const uint32_t *to, cons
             }
         }
     }
+
+    fprintf(stderr, "[Search Parallel] time: %.4fs\n", omp_get_wtime() - t_start);
 }
 
 // ============================================================================
