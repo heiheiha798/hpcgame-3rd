@@ -145,16 +145,15 @@ void dijkstra_parallel(uint32_t n, const uint32_t *off, const uint32_t *to, cons
 struct Edge { uint32_t to; uint32_t w; };
 
 void solve_test1(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
-    // Single allocation: deg array reused as counter
+    // Parallel degree counting
     uint32_t *deg = new uint32_t[n]();
-    uint32_t *ptr = edges;
-
-    // Count degrees with pointer iteration (avoid i*3 multiplication)
-    for (uint32_t i = 0; i < m; ++i, ptr += 3) {
-        deg[*ptr]++;
+    #pragma omp parallel for
+    for (uint32_t i = 0; i < m; i++) {
+        #pragma omp atomic
+        deg[edges[i * 3]]++;
     }
 
-    // Build offset array
+    // Build offset array (serial prefix sum)
     uint32_t *off = new uint32_t[n + 1];
     off[0] = 0;
     for (uint32_t i = 0; i < n; i++) {
@@ -164,13 +163,15 @@ void solve_test1(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
     // Allocate packed edge array
     Edge *adj = new Edge[m];
 
-    // Reset deg and build adjacency with pointer iteration
-    memset(deg, 0, n * sizeof(uint32_t));
-    ptr = edges;
-    for (uint32_t i = 0; i < m; ++i, ptr += 3) {
-        uint32_t u = ptr[0];
-        uint32_t p = off[u] + deg[u]++;
-        adj[p] = {ptr[1], ptr[2]};
+    // Parallel CSR filling
+    memcpy(deg, off, n * sizeof(uint32_t));
+    #pragma omp parallel for
+    for (uint32_t i = 0; i < m; i++) {
+        uint32_t u = edges[i * 3];
+        uint32_t p;
+        #pragma omp atomic capture
+        p = deg[u]++;
+        adj[p] = {edges[i * 3 + 1], edges[i * 3 + 2]};
     }
 
     // Dial's Algorithm with tuned DELTA
@@ -226,16 +227,15 @@ void solve_test1(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
 // Strategy: Dial's Algorithm with pointer-style iteration and packed Edge struct
 // ============================================================================
 void solve_test2(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
-    // Single allocation: deg array reused as counter
+    // Parallel degree counting
     uint32_t *deg = new uint32_t[n]();
-    uint32_t *ptr = edges;
-
-    // Count degrees with pointer iteration (avoid i*3 multiplication)
-    for (uint32_t i = 0; i < m; ++i, ptr += 3) {
-        deg[*ptr]++;
+    #pragma omp parallel for
+    for (uint32_t i = 0; i < m; i++) {
+        #pragma omp atomic
+        deg[edges[i * 3]]++;
     }
 
-    // Build offset array
+    // Build offset array (serial prefix sum)
     uint32_t *off = new uint32_t[n + 1];
     off[0] = 0;
     for (uint32_t i = 0; i < n; i++) {
@@ -245,17 +245,19 @@ void solve_test2(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
     // Allocate packed edge array
     Edge *adj = new Edge[m];
 
-    // Reset deg and build adjacency with pointer iteration
-    memset(deg, 0, n * sizeof(uint32_t));
-    ptr = edges;
-    for (uint32_t i = 0; i < m; ++i, ptr += 3) {
-        uint32_t u = ptr[0];
-        uint32_t p = off[u] + deg[u]++;
-        adj[p] = {ptr[1], ptr[2]};
+    // Parallel CSR filling
+    memcpy(deg, off, n * sizeof(uint32_t));
+    #pragma omp parallel for
+    for (uint32_t i = 0; i < m; i++) {
+        uint32_t u = edges[i * 3];
+        uint32_t p;
+        #pragma omp atomic capture
+        p = deg[u]++;
+        adj[p] = {edges[i * 3 + 1], edges[i * 3 + 2]};
     }
 
     // Dial's Algorithm with tuned DELTA for denser graph
-    const uint64_t DELTA = 50000;
+    const uint64_t DELTA = 150000;
     std::vector<std::vector<uint32_t>> buckets;
     buckets.reserve(2000);
     buckets.emplace_back();
@@ -419,7 +421,7 @@ void solve_test5(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
 
     // Run parallel delta-stepping with optimized parameters for sparse graph
     // Larger DELTA reduces bucket count, lower dedup_threshold reduces overhead
-    dijkstra_parallel(n, off, to, w, dis, 5000, 10000, 128);
+    dijkstra_parallel(n, off, to, w, dis, 10000, 3000, 32);
 
     delete[] deg; delete[] off; delete[] to; delete[] w;
 }
