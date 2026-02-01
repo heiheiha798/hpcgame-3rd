@@ -136,6 +136,50 @@ void dijkstra_csr(uint32_t n, const uint32_t *off, const uint32_t *to, const uin
     }
 }
 
+// Dial's Algorithm (bucket-based Dijkstra for small integer weights)
+void dijkstra_dial(uint32_t n, const uint32_t *off, const uint32_t *to, const uint32_t *w,
+                   uint64_t *dis, uint64_t DELTA, size_t bucket_reserve) {
+    std::vector<std::vector<uint32_t>> buckets;
+    buckets.reserve(bucket_reserve);
+    buckets.emplace_back();
+    buckets[0].push_back(0);
+
+    uint32_t current_bucket = 0;
+
+    while (current_bucket < buckets.size()) {
+        auto &bucket = buckets[current_bucket];
+        if (!bucket.empty()) {
+            std::vector<uint32_t> current;
+            current.swap(bucket);
+
+            uint64_t min_dist = current_bucket * DELTA;
+
+            for (uint32_t u : current) {
+                uint64_t d = dis[u];
+                if (d < min_dist) continue;
+
+                uint32_t start = off[u];
+                uint32_t end = off[u + 1];
+
+                for (uint32_t i = start; i < end; ++i) {
+                    uint64_t nd = d + w[i];
+                    uint32_t v = to[i];
+                    if (nd < dis[v]) {
+                        dis[v] = nd;
+                        uint32_t new_bucket = nd / DELTA;
+                        if (new_bucket >= buckets.size()) {
+                            buckets.resize(new_bucket + 1);
+                        }
+                        buckets[new_bucket].push_back(v);
+                    }
+                }
+            }
+            continue;
+        }
+        current_bucket++;
+    }
+}
+
 // Parallel Delta-stepping with configurable delta
 void dijkstra_parallel(uint32_t n, const uint32_t *off, const uint32_t *to, const uint32_t *w, uint64_t *dis, uint64_t DELTA, int dedup_threshold, int chunk_size) {
     std::vector<std::vector<uint32_t>> buckets;
@@ -201,49 +245,7 @@ void dijkstra_parallel(uint32_t n, const uint32_t *off, const uint32_t *to, cons
 
 void solve_test1(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
     CSRGraph g = build_csr_parallel(n, m, edges);
-
-    // Dial's Algorithm with tuned DELTA
-    const uint64_t DELTA = 200000;
-    std::vector<std::vector<uint32_t>> buckets;
-    buckets.reserve(800);
-    buckets.emplace_back();
-    buckets[0].push_back(0);
-
-    uint32_t current_bucket = 0;
-
-    while (current_bucket < buckets.size()) {
-        auto &bucket = buckets[current_bucket];
-        if (!bucket.empty()) {
-            std::vector<uint32_t> current;
-            current.swap(bucket);
-
-            uint64_t min_dist = current_bucket * DELTA;
-
-            for (uint32_t u : current) {
-                uint64_t d = dis[u];
-                if (d < min_dist) continue;
-
-                uint32_t start = g.off[u];
-                uint32_t end = g.off[u + 1];
-
-                for (uint32_t i = start; i < end; ++i) {
-                    uint64_t nd = d + g.w[i];
-                    uint32_t v = g.to[i];
-                    if (nd < dis[v]) {
-                        dis[v] = nd;
-                        uint32_t new_bucket = nd / DELTA;
-                        if (new_bucket >= buckets.size()) {
-                            buckets.resize(new_bucket + 1);
-                        }
-                        buckets[new_bucket].push_back(v);
-                    }
-                }
-            }
-
-            continue;
-        }
-        current_bucket++;
-    }
+    dijkstra_dial(n, g.off, g.to, g.w, dis, 200000, 800);
 }
 
 // ============================================================================
@@ -253,48 +255,7 @@ void solve_test1(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
 
 void solve_test2(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
     CSRGraph g = build_csr_parallel(n, m, edges);
-
-    // Dial's Algorithm with tuned DELTA for denser graph
-    const uint64_t DELTA = 150000;
-    std::vector<std::vector<uint32_t>> buckets;
-    buckets.reserve(2000);
-    buckets.emplace_back();
-    buckets[0].push_back(0);
-
-    uint32_t current_bucket = 0;
-
-    while (current_bucket < buckets.size()) {
-        auto &bucket = buckets[current_bucket];
-        if (!bucket.empty()) {
-            std::vector<uint32_t> current;
-            current.swap(bucket);
-
-            uint64_t min_dist = current_bucket * DELTA;
-
-            for (uint32_t u : current) {
-                uint64_t d = dis[u];
-                if (d < min_dist) continue;
-
-                uint32_t start = g.off[u];
-                uint32_t end = g.off[u + 1];
-
-                for (uint32_t i = start; i < end; ++i) {
-                    uint64_t nd = d + g.w[i];
-                    uint32_t v = g.to[i];
-                    if (nd < dis[v]) {
-                        dis[v] = nd;
-                        uint32_t new_bucket = nd / DELTA;
-                        if (new_bucket >= buckets.size()) {
-                            buckets.resize(new_bucket + 1);
-                        }
-                        buckets[new_bucket].push_back(v);
-                    }
-                }
-            }
-            continue;
-        }
-        current_bucket++;
-    }
+    dijkstra_dial(n, g.off, g.to, g.w, dis, 150000, 2000);
 }
 
 // ============================================================================
