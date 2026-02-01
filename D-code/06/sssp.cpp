@@ -350,7 +350,7 @@ void dijkstra_parallel(uint32_t n, const uint32_t *off, const uint32_t *to, cons
 }
 
 // ============================================================================
-// Test Case 1: n=100000, m=200000 -> Use ATOMIC (04: 18.36 > 05: 14.62)
+// Test Case 1: n=100000, m=200000 -> Use ATOMIC + Dial's (small graph, serial is faster)
 // ============================================================================
 void solve_test1(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
     CSRGraph g = build_csr_atomic(n, m, edges);
@@ -382,11 +382,11 @@ void solve_test4(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
 }
 
 // ============================================================================
-// Test Case 5: n=10000000, m=10000000 -> Use ATOMIC (04: 3.06 > 05: 1.47)
+// Test Case 5: n=10000000, m=10000000 -> Use ATOMIC + Dial's (sparse graph, m/n=1)
 // ============================================================================
 void solve_test5(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
     CSRGraph g = build_csr_atomic(n, m, edges);
-    dijkstra_parallel(n, g.off, g.to, g.w, dis, 10000, 3000, 32);
+    dijkstra_dial(n, g.off, g.to, g.w, dis, 10000, 8000);
 }
 
 // ============================================================================

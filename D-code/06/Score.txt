@@ -16,42 +16,42 @@ a && rm -f sssp && g++ -O3 -std=c++20 -flto -march=native -fopenmp -pthread -o s
 [3/3] Running tests...
 
 Running Test1: n=100000, m=200000
-  Time: 0.005994s (goal: 0.005s, limit: 0.0s) [PASS]
-  Ratio: 0.8342
-  Score: 18.34 / 20.0 (base: 10 + perf: 8.34)
+  Time: 0.006068s (goal: 0.005s, limit: 0.0s) [PASS]
+  Ratio: 0.8240
+  Score: 18.24 / 20.0 (base: 10 + perf: 8.24)
 
 Running Test2: n=100000, m=10000000
-  Time: 0.069592s (goal: 0.060s, limit: 1.0s) [PASS]
-  Ratio: 0.8622
-  Score: 17.93 / 20.0 (base: 5 + perf: 12.93)
+  Time: 0.049731s (goal: 0.060s, limit: 1.0s) [PASS]
+  Ratio: 1.0000
+  Score: 20.00 / 20.0 (base: 5 + perf: 15.00)
 
 Running Test3: n=1000000, m=200000000
-  Time: 1.302829s (goal: 1.200s, limit: 20.0s) [PASS]
-  Ratio: 0.9211
-  Score: 9.61 / 10.0 (base: 5 + perf: 4.61)
+  Time: 1.134219s (goal: 1.200s, limit: 20.0s) [PASS]
+  Ratio: 1.0000
+  Score: 10.00 / 10.0 (base: 5 + perf: 5.00)
 
 Running Test4: n=1000000, m=1000000000
-  Time: 5.299441s (goal: 5.500s, limit: 100.0s) [PASS]
+  Time: 4.539195s (goal: 5.500s, limit: 100.0s) [PASS]
   Ratio: 1.0000
   Score: 10.00 / 10.0 (base: 5 + perf: 5.00)
 
 Running Test5: n=10000000, m=10000000
-  Time: 0.644913s (goal: 0.200s, limit: 2.0s) [PASS]
-  Ratio: 0.3101
-  Score: 3.10 / 10.0 (base: 0 + perf: 3.10)
+  Time: 0.615108s (goal: 0.200s, limit: 2.0s) [PASS]
+  Ratio: 0.3251
+  Score: 3.25 / 10.0 (base: 0 + perf: 3.25)
 
 Running Test6: n=10000000, m=20000000
-  Time: 0.836368s (goal: 0.350s, limit: 5.0s) [PASS]
-  Ratio: 0.4185
-  Score: 6.28 / 15.0 (base: 0 + perf: 6.28)
+  Time: 0.833257s (goal: 0.350s, limit: 5.0s) [PASS]
+  Ratio: 0.4200
+  Score: 6.30 / 15.0 (base: 0 + perf: 6.30)
 
 Running Test7: n=10000000, m=100000000
-  Time: 1.985649s (goal: 1.400s, limit: 17.0s) [PASS]
-  Ratio: 0.7051
-  Score: 10.58 / 15.0 (base: 0 + perf: 10.58)
+  Time: 1.993887s (goal: 1.400s, limit: 17.0s) [PASS]
+  Ratio: 0.7021
+  Score: 10.53 / 15.0 (base: 0 + perf: 10.53)
 
 ========================================
-  Total Score: 75.83 / 100
+  Total Score: 78.32 / 100
 ========================================
 
 Note: This score assumes all outputs are correct.
