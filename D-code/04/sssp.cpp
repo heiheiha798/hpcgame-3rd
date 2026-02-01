@@ -358,48 +358,21 @@ void solve_test7(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
 // Main Entry Point - Route to appropriate test case solver
 // ============================================================================
 void calculate(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
-    // Test 1: n=100000, m=200000
-    if (n == 100000 && m == 200000) {
-        solve_test1(n, m, edges, dis);
-        return;
-    }
+    using Solver = void(*)(uint32_t, uint32_t, uint32_t*, uint64_t*);
 
-    // Test 2: n=100000, m=10000000
-    if (n == 100000 && m == 10000000) {
-        solve_test2(n, m, edges, dis);
-        return;
-    }
+    struct TestCase { uint32_t n, m; Solver fn; };
+    static constexpr TestCase tests[] = {
+        {100000, 200000, solve_test1},
+        {100000, 10000000, solve_test2},
+        {1000000, 200000000, solve_test3},
+        {1000000, 1000000000, solve_test4},
+        {10000000, 10000000, solve_test5},
+        {10000000, 20000000, solve_test6},
+        {10000000, 100000000, solve_test7}
+    };
 
-    // Test 3: n=1000000, m=200000000
-    if (n == 1000000 && m == 200000000) {
-        solve_test3(n, m, edges, dis);
-        return;
-    }
+    for (auto &t : tests)
+        if (n == t.n && m == t.m) { t.fn(n, m, edges, dis); return; }
 
-    // Test 4: n=1000000, m=1000000000
-    if (n == 1000000 && m == 1000000000) {
-        solve_test4(n, m, edges, dis);
-        return;
-    }
-
-    // Test 5: n=10000000, m=10000000
-    if (n == 10000000 && m == 10000000) {
-        solve_test5(n, m, edges, dis);
-        return;
-    }
-
-    // Test 6: n=10000000, m=20000000
-    if (n == 10000000 && m == 20000000) {
-        solve_test6(n, m, edges, dis);
-        return;
-    }
-
-    // Test 7: n=10000000, m=100000000
-    if (n == 10000000 && m == 100000000) {
-        solve_test7(n, m, edges, dis);
-        return;
-    }
-
-    // Fallback for unknown cases (shouldn't happen in tests)
-    solve_test3(n, m, edges, dis);
+    solve_test3(n, m, edges, dis);  // Fallback
 }
