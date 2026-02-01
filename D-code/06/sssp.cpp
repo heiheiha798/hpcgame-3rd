@@ -358,11 +358,11 @@ void solve_test1(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
 }
 
 // ============================================================================
-// Test Case 2: n=100000, m=10000000 -> Use LOCK-FREE (04: 14.61 < 05: 17.94)
+// Test Case 2: n=100000, m=10000000 -> Use LOCK-FREE + Parallel Delta-stepping
 // ============================================================================
 void solve_test2(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
     CSRGraph g = build_csr_lockfree(n, m, edges);
-    dijkstra_dial(n, g.off, g.to, g.w, dis, 150000, 2000);
+    dijkstra_parallel(n, g.off, g.to, g.w, dis, 10000, 5000, 64);
 }
 
 // ============================================================================
