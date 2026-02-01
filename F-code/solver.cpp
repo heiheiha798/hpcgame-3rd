@@ -1,124 +1,174 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
+#include <cstring>
+#include <algorithm>
+#include <omp.h>
 
-int mydgetrf(double *A,int *ipiv,int n)
-{
-    // LU decomposition with partial pivoting
-    // A is stored in row-major format
-    // On exit, A contains L (below diagonal with unit diagonal) and U (on and above diagonal)
+#define NB 256  // Panel块大小
+#define GEMM_BLK 64  // GEMM分块大小
+
+// 快速行交换
+static inline void swap_rows(double * __restrict A, int n, int r1, int r2) {
+    double *row1 = A + (size_t)r1 * n;
+    double *row2 = A + (size_t)r2 * n;
+    #pragma omp simd
+    for (int j = 0; j < n; j++) {
+        double tmp = row1[j];
+        row1[j] = row2[j];
+        row2[j] = tmp;
+    }
+}
+
+// Panel LU分解
+static void panel_lu(double * __restrict A, int *ipiv, int n, int k0, int nb) {
+    int kend = std::min(k0 + nb, n);
     
-    for (int k = 0; k < n; k++)
-    {
-        // Find pivot (max element in column k from row k to n-1)
-        int pivot_row = k;
-        double max_val = fabs(A[k * n + k]);
-        
-        for (int i = k + 1; i < n; i++)
-        {
-            double val = fabs(A[i * n + k]);
-            if (val > max_val)
-            {
+    for (int k = k0; k < kend; k++) {
+        // 找主元
+        int pivot = k;
+        double max_val = fabs(A[(size_t)k * n + k]);
+        for (int i = k + 1; i < n; i++) {
+            double val = fabs(A[(size_t)i * n + k]);
+            if (val > max_val) {
                 max_val = val;
-                pivot_row = i;
+                pivot = i;
             }
         }
+        ipiv[k] = pivot;
         
-        // Check for singularity
-        if (max_val < 1e-14)
-        {
-            return 0; // Matrix is singular
+        if (pivot != k) {
+            swap_rows(A, n, k, pivot);
         }
         
-        // Record pivot
-        ipiv[k] = pivot_row;
+        double akk = A[(size_t)k * n + k];
+        if (fabs(akk) < 1e-15) continue;
         
-        // Swap rows k and pivot_row if needed
-        if (pivot_row != k)
-        {
-            for (int j = 0; j < n; j++)
-            {
-                double tmp = A[k * n + j];
-                A[k * n + j] = A[pivot_row * n + j];
-                A[pivot_row * n + j] = tmp;
+        double inv_akk = 1.0 / akk;
+        
+        // 更新当前列 + 更新panel内trailing矩阵（融合循环）
+        #pragma omp parallel for schedule(static) if(n - k > 512)
+        for (int i = k + 1; i < n; i++) {
+            double *row_i = A + (size_t)i * n;
+            row_i[k] *= inv_akk;
+            double lik = row_i[k];
+            double *row_k = A + (size_t)k * n;
+            #pragma omp simd
+            for (int j = k + 1; j < kend; j++) {
+                row_i[j] -= lik * row_k[j];
             }
         }
+    }
+}
+
+// 优化GEMM：使用分块提高缓存利用率
+static void blocked_gemm(double * __restrict A, int n, int kend, int k0, int nb) {
+    int M = n - kend;
+    int N = n - kend;
+    int K = nb;
+    
+    if (M <= 0 || N <= 0 || K <= 0) return;
+    
+    // 按行分块，每个线程处理一组行
+    #pragma omp parallel
+    {
+        // 每个线程有自己的局部缓冲区
+        double local_L[GEMM_BLK];
         
-        // Compute multipliers and update submatrix
-        for (int i = k + 1; i < n; i++)
-        {
-            // Compute multiplier L[i,k]
-            A[i * n + k] = A[i * n + k] / A[k * n + k];
+        #pragma omp for schedule(static)
+        for (int ii = 0; ii < M; ii += GEMM_BLK) {
+            int iend = std::min(ii + GEMM_BLK, M);
             
-            // Update row i: A[i,k+1:n] -= L[i,k] * A[k,k+1:n]
-            for (int j = k + 1; j < n; j++)
-            {
-                A[i * n + j] -= A[i * n + k] * A[k * n + j];
+            for (int kk = 0; kk < K; kk += GEMM_BLK) {
+                int kkend = std::min(kk + GEMM_BLK, K);
+                
+                for (int i = ii; i < iend; i++) {
+                    int row_idx = kend + i;
+                    double *row_i = A + (size_t)row_idx * n;
+                    
+                    // 预加载L21的一行到局部
+                    for (int k = kk; k < kkend; k++) {
+                        local_L[k - kk] = row_i[k0 + k];
+                    }
+                    
+                    for (int k = kk; k < kkend; k++) {
+                        double lik = local_L[k - kk];
+                        double *row_k = A + (size_t)(k0 + k) * n;
+                        #pragma omp simd
+                        for (int j = kend; j < n; j++) {
+                            row_i[j] -= lik * row_k[j];
+                        }
+                    }
+                }
             }
         }
     }
-    
-    return 1;
 }
 
-void mydtrsv(char UPLO,double *A,double *B,int n,int *ipiv)
-{
-    // Solve triangular system
-    // A is in row-major format
-    // UPLO='L': solve Lx=B (L has unit diagonal)
-    // UPLO='U': solve Ux=B (U has non-unit diagonal)
-    
-    if (UPLO == 'L' || UPLO == 'l')
-    {
-        // Forward substitution for lower triangular system with unit diagonal
-        // Apply pivoting first
-        for (int i = 0; i < n; i++)
-        {
-            if (ipiv[i] != i)
-            {
-                double tmp = B[i];
-                B[i] = B[ipiv[i]];
-                B[ipiv[i]] = tmp;
+// 分块LU分解
+static void blocked_lu(double * __restrict A, int *ipiv, int n) {
+    for (int k0 = 0; k0 < n; k0 += NB) {
+        int nb = std::min(NB, n - k0);
+        int kend = k0 + nb;
+        
+        // 1. Panel LU分解
+        panel_lu(A, ipiv, n, k0, nb);
+        
+        if (kend >= n) break;
+        
+        // 2. TRSM: 求解 L11 * U12 = A12
+        for (int k = k0; k < kend; k++) {
+            double *row_k = A + (size_t)k * n;
+            #pragma omp parallel for schedule(static)
+            for (int j = kend; j < n; j++) {
+                double sum = row_k[j];
+                for (int i = k0; i < k; i++) {
+                    sum -= A[(size_t)k * n + i] * A[(size_t)i * n + j];
+                }
+                row_k[j] = sum;
             }
         }
         
-        // Solve Lx=B where L has unit diagonal
-        for (int i = 0; i < n; i++)
-        {
-            for (int j = 0; j < i; j++)
-            {
-                B[i] -= A[i * n + j] * B[j];
-            }
-            // Note: L[i,i] = 1, so no division needed
-        }
-    }
-    else if (UPLO == 'U' || UPLO == 'u')
-    {
-        // Backward substitution for upper triangular system
-        // Solve Ux=B
-        for (int i = n - 1; i >= 0; i--)
-        {
-            for (int j = i + 1; j < n; j++)
-            {
-                B[i] -= A[i * n + j] * B[j];
-            }
-            B[i] /= A[i * n + i];
-        }
+        // 3. GEMM: A22 -= L21 * U12
+        blocked_gemm(A, n, kend, k0, nb);
     }
 }
 
-void my_solver(int n, double *A, double *b)
-{
-    int *ipiv=(int*)malloc(n*sizeof(int));
-    for (int i=0;i<n;i++)
-        ipiv[i]=i;
-    if (mydgetrf(A,ipiv,n)==0) 
-    {
-        printf("LU factorization failed: coefficient matrix is singular.\n");
-        free(ipiv);
-        return;
+// 前向替换
+static void forward_sub(double *A, double *b, int n, int *ipiv) {
+    for (int i = 0; i < n; i++) {
+        if (ipiv[i] != i) {
+            double tmp = b[i];
+            b[i] = b[ipiv[i]];
+            b[ipiv[i]] = tmp;
+        }
     }
-    mydtrsv('L',A,b,n,ipiv);
-    mydtrsv('U',A,b,n,ipiv);
+    for (int i = 0; i < n; i++) {
+        double sum = b[i];
+        for (int j = 0; j < i; j++) {
+            sum -= A[(size_t)i * n + j] * b[j];
+        }
+        b[i] = sum;
+    }
+}
+
+// 后向替换
+static void backward_sub(double *A, double *b, int n) {
+    for (int i = n - 1; i >= 0; i--) {
+        double sum = b[i];
+        for (int j = i + 1; j < n; j++) {
+            sum -= A[(size_t)i * n + j] * b[j];
+        }
+        b[i] = sum / A[(size_t)i * n + i];
+    }
+}
+
+void my_solver(int n, double *A, double *b) {
+    int *ipiv = (int*)aligned_alloc(64, n * sizeof(int));
+    
+    blocked_lu(A, ipiv, n);
+    forward_sub(A, b, n, ipiv);
+    backward_sub(A, b, n);
+    
     free(ipiv);
 }
