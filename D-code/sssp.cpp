@@ -8,6 +8,62 @@
 // Common Data Structures
 // ============================================================================
 
+// CSR Graph structure
+struct CSRGraph {
+    uint32_t n, m;
+    uint32_t *off;
+    uint32_t *to;
+    uint32_t *w;
+
+    CSRGraph(uint32_t _n, uint32_t _m) : n(_n), m(_m), off(nullptr), to(nullptr), w(nullptr) {}
+    CSRGraph() : n(0), m(0), off(nullptr), to(nullptr), w(nullptr) {}
+
+    ~CSRGraph() {
+        delete[] off;
+        delete[] to;
+        delete[] w;
+    }
+};
+
+// Unified parallel CSR graph building
+CSRGraph build_csr_parallel(uint32_t n, uint32_t m, uint32_t *edges) {
+    CSRGraph g(n, m);
+
+    // Parallel degree counting
+    uint32_t *deg = new uint32_t[n]();
+    #pragma omp parallel for
+    for (uint32_t i = 0; i < m; i++) {
+        #pragma omp atomic
+        deg[edges[i * 3]]++;
+    }
+
+    // Build offset array (serial prefix sum)
+    g.off = new uint32_t[n + 1];
+    g.off[0] = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        g.off[i + 1] = g.off[i] + deg[i];
+    }
+
+    // Allocate edge arrays
+    g.to = new uint32_t[m];
+    g.w = new uint32_t[m];
+
+    // Parallel CSR filling
+    memcpy(deg, g.off, n * sizeof(uint32_t));
+    #pragma omp parallel for
+    for (uint32_t i = 0; i < m; i++) {
+        uint32_t u = edges[i * 3];
+        uint32_t p;
+        #pragma omp atomic capture
+        p = deg[u]++;
+        g.to[p] = edges[i * 3 + 1];
+        g.w[p] = edges[i * 3 + 2];
+    }
+
+    delete[] deg;
+    return g;
+}
+
 // Optimized Radix Heap
 class RadixHeap {
     struct Item { uint64_t key; uint32_t val; };
@@ -140,44 +196,16 @@ void dijkstra_parallel(uint32_t n, const uint32_t *off, const uint32_t *to, cons
 
 // ============================================================================
 // Test Case 1: n=100000, m=200000 (Small sparse graph)
-// Strategy: Dial's Algorithm with pointer-style iteration and tuned DELTA
+// Strategy: Dial's Algorithm with tuned DELTA
 // ============================================================================
-struct Edge { uint32_t to; uint32_t w; };
 
 void solve_test1(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
-    // Parallel degree counting
-    uint32_t *deg = new uint32_t[n]();
-    #pragma omp parallel for
-    for (uint32_t i = 0; i < m; i++) {
-        #pragma omp atomic
-        deg[edges[i * 3]]++;
-    }
-
-    // Build offset array (serial prefix sum)
-    uint32_t *off = new uint32_t[n + 1];
-    off[0] = 0;
-    for (uint32_t i = 0; i < n; i++) {
-        off[i + 1] = off[i] + deg[i];
-    }
-
-    // Allocate packed edge array
-    Edge *adj = new Edge[m];
-
-    // Parallel CSR filling
-    memcpy(deg, off, n * sizeof(uint32_t));
-    #pragma omp parallel for
-    for (uint32_t i = 0; i < m; i++) {
-        uint32_t u = edges[i * 3];
-        uint32_t p;
-        #pragma omp atomic capture
-        p = deg[u]++;
-        adj[p] = {edges[i * 3 + 1], edges[i * 3 + 2]};
-    }
+    CSRGraph g = build_csr_parallel(n, m, edges);
 
     // Dial's Algorithm with tuned DELTA
     const uint64_t DELTA = 200000;
     std::vector<std::vector<uint32_t>> buckets;
-    buckets.reserve(800);  // Reduced reserve
+    buckets.reserve(800);
     buckets.emplace_back();
     buckets[0].push_back(0);
 
@@ -195,12 +223,12 @@ void solve_test1(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
                 uint64_t d = dis[u];
                 if (d < min_dist) continue;
 
-                uint32_t start = off[u];
-                uint32_t end = off[u + 1];
+                uint32_t start = g.off[u];
+                uint32_t end = g.off[u + 1];
 
                 for (uint32_t i = start; i < end; ++i) {
-                    uint64_t nd = d + adj[i].w;
-                    uint32_t v = adj[i].to;
+                    uint64_t nd = d + g.w[i];
+                    uint32_t v = g.to[i];
                     if (nd < dis[v]) {
                         dis[v] = nd;
                         uint32_t new_bucket = nd / DELTA;
@@ -216,45 +244,15 @@ void solve_test1(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
         }
         current_bucket++;
     }
-
-    delete[] deg;
-    delete[] off;
-    delete[] adj;
 }
 
 // ============================================================================
 // Test Case 2: n=100000, m=10000000 (Small n, dense graph)
-// Strategy: Dial's Algorithm with pointer-style iteration and packed Edge struct
+// Strategy: Dial's Algorithm with tuned DELTA
 // ============================================================================
+
 void solve_test2(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
-    // Parallel degree counting
-    uint32_t *deg = new uint32_t[n]();
-    #pragma omp parallel for
-    for (uint32_t i = 0; i < m; i++) {
-        #pragma omp atomic
-        deg[edges[i * 3]]++;
-    }
-
-    // Build offset array (serial prefix sum)
-    uint32_t *off = new uint32_t[n + 1];
-    off[0] = 0;
-    for (uint32_t i = 0; i < n; i++) {
-        off[i + 1] = off[i] + deg[i];
-    }
-
-    // Allocate packed edge array
-    Edge *adj = new Edge[m];
-
-    // Parallel CSR filling
-    memcpy(deg, off, n * sizeof(uint32_t));
-    #pragma omp parallel for
-    for (uint32_t i = 0; i < m; i++) {
-        uint32_t u = edges[i * 3];
-        uint32_t p;
-        #pragma omp atomic capture
-        p = deg[u]++;
-        adj[p] = {edges[i * 3 + 1], edges[i * 3 + 2]};
-    }
+    CSRGraph g = build_csr_parallel(n, m, edges);
 
     // Dial's Algorithm with tuned DELTA for denser graph
     const uint64_t DELTA = 150000;
@@ -277,12 +275,12 @@ void solve_test2(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
                 uint64_t d = dis[u];
                 if (d < min_dist) continue;
 
-                uint32_t start = off[u];
-                uint32_t end = off[u + 1];
+                uint32_t start = g.off[u];
+                uint32_t end = g.off[u + 1];
 
                 for (uint32_t i = start; i < end; ++i) {
-                    uint64_t nd = d + adj[i].w;
-                    uint32_t v = adj[i].to;
+                    uint64_t nd = d + g.w[i];
+                    uint32_t v = g.to[i];
                     if (nd < dis[v]) {
                         dis[v] = nd;
                         uint32_t new_bucket = nd / DELTA;
@@ -297,10 +295,6 @@ void solve_test2(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
         }
         current_bucket++;
     }
-
-    delete[] deg;
-    delete[] off;
-    delete[] adj;
 }
 
 // ============================================================================
@@ -308,49 +302,10 @@ void solve_test2(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
 // Strategy: Parallel Delta-stepping
 // ============================================================================
 void solve_test3(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
-    // Build CSR graph in parallel
-    const uint32_t CHUNK = 65536;
-    uint32_t num_chunks = (m + CHUNK - 1) / CHUNK;
-
-    uint32_t *deg = new uint32_t[n]();
-    #pragma omp parallel
-    {
-        std::vector<uint32_t> local_deg(n, 0);
-        #pragma omp for schedule(dynamic, 1)
-        for (uint32_t c = 0; c < num_chunks; c++) {
-            uint32_t start = c * CHUNK;
-            uint32_t end = (start + CHUNK < m) ? start + CHUNK : m;
-            for (uint32_t i = start; i < end; i++) {
-                local_deg[edges[i * 3]]++;
-            }
-        }
-        #pragma omp critical
-        {
-            for (uint32_t i = 0; i < n; i++) deg[i] += local_deg[i];
-        }
-    }
-
-    uint32_t *off = new uint32_t[n + 1];
-    off[0] = 0;
-    for (uint32_t i = 0; i < n; i++) off[i + 1] = off[i] + deg[i];
-
-    uint32_t *to = new uint32_t[m];
-    uint32_t *w = new uint32_t[m];
-    memcpy(deg, off, n * sizeof(uint32_t));
-    #pragma omp parallel for
-    for (uint32_t i = 0; i < m; i++) {
-        uint32_t u = edges[i * 3];
-        uint32_t p;
-        #pragma omp atomic capture
-        p = deg[u]++;
-        to[p] = edges[i * 3 + 1];
-        w[p] = edges[i * 3 + 2];
-    }
+    CSRGraph g = build_csr_parallel(n, m, edges);
 
     // Run parallel delta-stepping with tuned parameters
-    dijkstra_parallel(n, off, to, w, dis, 5000, 50000, 512);
-
-    delete[] deg; delete[] off; delete[] to; delete[] w;
+    dijkstra_parallel(n, g.off, g.to, g.w, dis, 5000, 50000, 512);
 }
 
 // ============================================================================
@@ -358,35 +313,10 @@ void solve_test3(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
 // Strategy: Parallel Delta-stepping with larger delta
 // ============================================================================
 void solve_test4(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
-    // Build CSR graph in parallel (atomic for very large m)
-    uint32_t *deg = new uint32_t[n]();
-    #pragma omp parallel for
-    for (uint32_t i = 0; i < m; i++) {
-        #pragma omp atomic
-        deg[edges[i * 3]]++;
-    }
-
-    uint32_t *off = new uint32_t[n + 1];
-    off[0] = 0;
-    for (uint32_t i = 0; i < n; i++) off[i + 1] = off[i] + deg[i];
-
-    uint32_t *to = new uint32_t[m];
-    uint32_t *w = new uint32_t[m];
-    memcpy(deg, off, n * sizeof(uint32_t));
-    #pragma omp parallel for
-    for (uint32_t i = 0; i < m; i++) {
-        uint32_t u = edges[i * 3];
-        uint32_t p;
-        #pragma omp atomic capture
-        p = deg[u]++;
-        to[p] = edges[i * 3 + 1];
-        w[p] = edges[i * 3 + 2];
-    }
+    CSRGraph g = build_csr_parallel(n, m, edges);
 
     // Run parallel delta-stepping with larger delta for dense graph
-    dijkstra_parallel(n, off, to, w, dis, 8000, 50000, 512);
-
-    delete[] deg; delete[] off; delete[] to; delete[] w;
+    dijkstra_parallel(n, g.off, g.to, g.w, dis, 8000, 50000, 512);
 }
 
 // ============================================================================
@@ -394,36 +324,11 @@ void solve_test4(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
 // Strategy: Parallel Delta-stepping with optimized parameters
 // ============================================================================
 void solve_test5(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
-    // Build CSR graph in parallel
-    uint32_t *deg = new uint32_t[n]();
-    #pragma omp parallel for
-    for (uint32_t i = 0; i < m; i++) {
-        #pragma omp atomic
-        deg[edges[i * 3]]++;
-    }
-
-    uint32_t *off = new uint32_t[n + 1];
-    off[0] = 0;
-    for (uint32_t i = 0; i < n; i++) off[i + 1] = off[i] + deg[i];
-
-    uint32_t *to = new uint32_t[m];
-    uint32_t *w = new uint32_t[m];
-    memcpy(deg, off, n * sizeof(uint32_t));
-    #pragma omp parallel for
-    for (uint32_t i = 0; i < m; i++) {
-        uint32_t u = edges[i * 3];
-        uint32_t p;
-        #pragma omp atomic capture
-        p = deg[u]++;
-        to[p] = edges[i * 3 + 1];
-        w[p] = edges[i * 3 + 2];
-    }
+    CSRGraph g = build_csr_parallel(n, m, edges);
 
     // Run parallel delta-stepping with optimized parameters for sparse graph
     // Larger DELTA reduces bucket count, lower dedup_threshold reduces overhead
-    dijkstra_parallel(n, off, to, w, dis, 10000, 3000, 32);
-
-    delete[] deg; delete[] off; delete[] to; delete[] w;
+    dijkstra_parallel(n, g.off, g.to, g.w, dis, 10000, 3000, 32);
 }
 
 // ============================================================================
@@ -431,36 +336,11 @@ void solve_test5(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
 // Strategy: Parallel Delta-stepping with small delta
 // ============================================================================
 void solve_test6(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
-    // Build CSR graph in parallel
-    uint32_t *deg = new uint32_t[n]();
-    #pragma omp parallel for
-    for (uint32_t i = 0; i < m; i++) {
-        #pragma omp atomic
-        deg[edges[i * 3]]++;
-    }
-
-    uint32_t *off = new uint32_t[n + 1];
-    off[0] = 0;
-    for (uint32_t i = 0; i < n; i++) off[i + 1] = off[i] + deg[i];
-
-    uint32_t *to = new uint32_t[m];
-    uint32_t *w = new uint32_t[m];
-    memcpy(deg, off, n * sizeof(uint32_t));
-    #pragma omp parallel for
-    for (uint32_t i = 0; i < m; i++) {
-        uint32_t u = edges[i * 3];
-        uint32_t p;
-        #pragma omp atomic capture
-        p = deg[u]++;
-        to[p] = edges[i * 3 + 1];
-        w[p] = edges[i * 3 + 2];
-    }
+    CSRGraph g = build_csr_parallel(n, m, edges);
 
     // Run parallel delta-stepping with optimized delta
     // Increased DELTA reduces bucket count, lower dedup_threshold for sparse graph
-    dijkstra_parallel(n, off, to, w, dis, 6000, 10000, 128);
-
-    delete[] deg; delete[] off; delete[] to; delete[] w;
+    dijkstra_parallel(n, g.off, g.to, g.w, dis, 6000, 10000, 128);
 }
 
 // ============================================================================
@@ -468,35 +348,10 @@ void solve_test6(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
 // Strategy: Parallel Delta-stepping with medium delta
 // ============================================================================
 void solve_test7(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
-    // Build CSR graph in parallel
-    uint32_t *deg = new uint32_t[n]();
-    #pragma omp parallel for
-    for (uint32_t i = 0; i < m; i++) {
-        #pragma omp atomic
-        deg[edges[i * 3]]++;
-    }
-
-    uint32_t *off = new uint32_t[n + 1];
-    off[0] = 0;
-    for (uint32_t i = 0; i < n; i++) off[i + 1] = off[i] + deg[i];
-
-    uint32_t *to = new uint32_t[m];
-    uint32_t *w = new uint32_t[m];
-    memcpy(deg, off, n * sizeof(uint32_t));
-    #pragma omp parallel for
-    for (uint32_t i = 0; i < m; i++) {
-        uint32_t u = edges[i * 3];
-        uint32_t p;
-        #pragma omp atomic capture
-        p = deg[u]++;
-        to[p] = edges[i * 3 + 1];
-        w[p] = edges[i * 3 + 2];
-    }
+    CSRGraph g = build_csr_parallel(n, m, edges);
 
     // Run parallel delta-stepping with medium delta
-    dijkstra_parallel(n, off, to, w, dis, 4000, 30000, 256);
-
-    delete[] deg; delete[] off; delete[] to; delete[] w;
+    dijkstra_parallel(n, g.off, g.to, g.w, dis, 4000, 30000, 256);
 }
 
 // ============================================================================

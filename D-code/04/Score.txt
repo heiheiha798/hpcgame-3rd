@@ -5,42 +5,42 @@ bash run.sh
 ========================================
 
 Running Test1: n=100000, m=200000
-  Time: 0.005697s (goal: 0.005s, limit: 0.0s) [PASS]
-  Ratio: 0.8777
-  Score: 18.78 / 20.0 (base: 10 + perf: 8.78)
+  Time: 0.005793s (goal: 0.005s, limit: 0.0s) [PASS]
+  Ratio: 0.8631
+  Score: 18.63 / 20.0 (base: 10 + perf: 8.63)
 
 Running Test2: n=100000, m=10000000
-  Time: 0.093141s (goal: 0.060s, limit: 1.0s) [PASS]
-  Ratio: 0.6442
-  Score: 14.66 / 20.0 (base: 5 + perf: 9.66)
+  Time: 0.093463s (goal: 0.060s, limit: 1.0s) [PASS]
+  Ratio: 0.6420
+  Score: 14.63 / 20.0 (base: 5 + perf: 9.63)
 
 Running Test3: n=1000000, m=200000000
-  Time: 1.683992s (goal: 1.200s, limit: 20.0s) [PASS]
-  Ratio: 0.7126
-  Score: 8.56 / 10.0 (base: 5 + perf: 3.56)
+  Time: 1.694589s (goal: 1.200s, limit: 20.0s) [PASS]
+  Ratio: 0.7081
+  Score: 8.54 / 10.0 (base: 5 + perf: 3.54)
 
 Running Test4: n=1000000, m=1000000000
-  Time: 7.888285s (goal: 5.500s, limit: 100.0s) [PASS]
-  Ratio: 0.6972
-  Score: 8.49 / 10.0 (base: 5 + perf: 3.49)
+  Time: 7.860440s (goal: 5.500s, limit: 100.0s) [PASS]
+  Ratio: 0.6997
+  Score: 8.50 / 10.0 (base: 5 + perf: 3.50)
 
 Running Test5: n=10000000, m=10000000
-  Time: 0.668472s (goal: 0.200s, limit: 2.0s) [PASS]
-  Ratio: 0.2992
-  Score: 2.99 / 10.0 (base: 0 + perf: 2.99)
+  Time: 0.675599s (goal: 0.200s, limit: 2.0s) [PASS]
+  Ratio: 0.2960
+  Score: 2.96 / 10.0 (base: 0 + perf: 2.96)
 
 Running Test6: n=10000000, m=20000000
-  Time: 0.851833s (goal: 0.350s, limit: 5.0s) [PASS]
-  Ratio: 0.4109
-  Score: 6.16 / 15.0 (base: 0 + perf: 6.16)
+  Time: 0.858292s (goal: 0.350s, limit: 5.0s) [PASS]
+  Ratio: 0.4078
+  Score: 6.12 / 15.0 (base: 0 + perf: 6.12)
 
 Running Test7: n=10000000, m=100000000
-  Time: 2.003193s (goal: 1.400s, limit: 17.0s) [PASS]
-  Ratio: 0.6989
-  Score: 10.48 / 15.0 (base: 0 + perf: 10.48)
+  Time: 1.994829s (goal: 1.400s, limit: 17.0s) [PASS]
+  Ratio: 0.7018
+  Score: 10.53 / 15.0 (base: 0 + perf: 10.53)
 
 ========================================
-  Total Score: 70.13 / 100
+  Total Score: 69.90 / 100
 ========================================
 
 Note: This score assumes all outputs are correct.
