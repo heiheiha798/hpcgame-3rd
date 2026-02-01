@@ -1,0 +1,62 @@
+{
+  "version": 0,
+  "jobs": [
+    {
+      "name": "Test 1 (n=1e5, m=2e5)",
+      "score": 92.49532551419344,
+      "scoreScale": 20,
+      "status": "Partial",
+      "tests": null,
+      "summary": "Time: 0.005883s (goal: 0.005s, limit: 30.0s)\nScore: 18.50 / 20 (base: 10, perf: 10)\n<br /><pre>[Search Dial] time: 0.0039s\nTime: 0.005883 seconds\n</pre>\n<pre>Comparing outputs...\nUser output: /data/problem_files/0.out\nExpected output: /problem/1.out\nNumber of nodes: 100000\nUser output size: 800000 bytes\nExpected output size: 800000 bytes\nExpected size (N*8): 800000 bytes\nSUCCESS: Outputs match!\n</pre>"
+    },
+    {
+      "name": "Test 2 (n=1e5, m=1e7)",
+      "score": 100,
+      "scoreScale": 20,
+      "status": "Accepted",
+      "tests": null,
+      "summary": "Time: 0.048106s (goal: 0.060s, limit: 120.0s)\nScore: 20.00 / 20 (base: 5, perf: 15)\n<br /><pre>[Build] degree: 0.0028s, offset: 0.0001s, fill: 0.0198s, total: 0.0227s\n[Search Parallel] time: 0.0251s\nTime: 0.048106 seconds\n</pre>\n<pre>Comparing outputs...\nUser output: /data/problem_files/1.out\nExpected output: /problem/2.out\nNumber of nodes: 100000\nUser output size: 800000 bytes\nExpected output size: 800000 bytes\nExpected size (N*8): 800000 bytes\nSUCCESS: Outputs match!\n</pre>"
+    },
+    {
+      "name": "Test 3 (n=1e6, m=20e7)",
+      "score": 100,
+      "scoreScale": 10,
+      "status": "Accepted",
+      "tests": null,
+      "summary": "Time: 1.139662s (goal: 1.200s, limit: 1500.0s)\nScore: 10.00 / 10 (base: 5, perf: 5)\n<br /><pre>[Build] degree: 0.0808s, offset: 0.0012s, fill: 0.7566s, total: 0.8386s\n[Search Parallel] time: 0.2983s\nTime: 1.139662 seconds\n</pre>\n<pre>Comparing outputs...\nUser output: /data/problem_files/2.out\nExpected output: /problem/3.out\nNumber of nodes: 1000000\nUser output size: 8000000 bytes\nExpected output size: 8000000 bytes\nExpected size (N*8): 8000000 bytes\nSUCCESS: Outputs match!\n</pre>"
+    },
+    {
+      "name": "Test 4 (n=1e6, m=100e7)",
+      "score": 100,
+      "scoreScale": 10,
+      "status": "Accepted",
+      "tests": null,
+      "summary": "Time: 4.567560s (goal: 5.500s, limit: 6600.0s)\nScore: 10.00 / 10 (base: 5, perf: 5)\n<br /><pre>[Build] degree: 0.3756s, offset: 0.0012s, fill: 3.5921s, total: 3.9690s\n[Search Parallel] time: 0.5850s\nTime: 4.567560 seconds\n</pre>\n<pre>Comparing outputs...\nUser output: /data/problem_files/3.out\nExpected output: /problem/4.out\nNumber of nodes: 1000000\nUser output size: 8000000 bytes\nExpected output size: 8000000 bytes\nExpected size (N*8): 8000000 bytes\nSUCCESS: Outputs match!\n</pre>"
+    },
+    {
+      "name": "Test 5 (n=1e7, m=1e7)",
+      "score": 32.94127723214212,
+      "scoreScale": 10,
+      "status": "Partial",
+      "tests": null,
+      "summary": "Time: 0.607141s (goal: 0.200s, limit: 180.0s)\nScore: 3.29 / 10 (base: 0, perf: 10)\n<br /><pre>[Search Dial] time: 0.5199s\nTime: 0.607141 seconds\n</pre>\n<pre>Comparing outputs...\nUser output: /data/problem_files/4.out\nExpected output: /problem/5.out\nNumber of nodes: 10000000\nUser output size: 80000000 bytes\nExpected output size: 80000000 bytes\nExpected size (N*8): 80000000 bytes\nSUCCESS: Outputs match!\n</pre>"
+    },
+    {
+      "name": "Test 6 (n=1e7, m=2e7)",
+      "score": 42.996169655514684,
+      "scoreScale": 15,
+      "status": "Partial",
+      "tests": null,
+      "summary": "Time: 0.814026s (goal: 0.350s, limit: 360.0s)\nScore: 6.45 / 15 (base: 0, perf: 15)\n<br /><pre>[Search Parallel] time: 0.6285s\nTime: 0.814026 seconds\n</pre>\n<pre>Comparing outputs...\nUser output: /data/problem_files/5.out\nExpected output: /problem/6.out\nNumber of nodes: 10000000\nUser output size: 80000000 bytes\nExpected output size: 80000000 bytes\nExpected size (N*8): 80000000 bytes\nSUCCESS: Outputs match!\n</pre>"
+    },
+    {
+      "name": "Test 7 (n=1e7, m=10e7)",
+      "score": 71.5478299798695,
+      "scoreScale": 15,
+      "status": "Partial",
+      "tests": null,
+      "summary": "Time: 1.956733s (goal: 1.400s, limit: 1200.0s)\nScore: 10.73 / 15 (base: 0, perf: 15)\n<br /><pre>[Search Parallel] time: 1.0145s\nTime: 1.956733 seconds\n</pre>\n<pre>Comparing outputs...\nUser output: /data/problem_files/6.out\nExpected output: /problem/7.out\nNumber of nodes: 10000000\nUser output size: 80000000 bytes\nExpected output size: 80000000 bytes\nExpected size (N*8): 80000000 bytes\nSUCCESS: Outputs match!\n</pre>"
+    }
+  ],
+  "summary": "Total Score: 78.97 / 100<br/>Formula: base_score + perf_score * min(goal/time, 1)"
+}

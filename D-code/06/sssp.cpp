@@ -240,6 +240,7 @@ void dijkstra_csr(uint32_t n, const uint32_t *off, const uint32_t *to, const uin
 }
 
 // Dial's Algorithm (bucket-based Dijkstra for small integer weights)
+// 优化版：减少 resize，使用 shrink_to_fit 释放内存
 void dijkstra_dial(uint32_t n, const uint32_t *off, const uint32_t *to, const uint32_t *w,
                    uint64_t *dis, uint64_t DELTA, size_t bucket_reserve) {
     double t_start = omp_get_wtime();
@@ -256,6 +257,7 @@ void dijkstra_dial(uint32_t n, const uint32_t *off, const uint32_t *to, const ui
         if (!bucket.empty()) {
             std::vector<uint32_t> current;
             current.swap(bucket);
+            bucket.shrink_to_fit();  // 及时释放内存
 
             uint64_t min_dist = current_bucket * DELTA;
 
@@ -272,8 +274,9 @@ void dijkstra_dial(uint32_t n, const uint32_t *off, const uint32_t *to, const ui
                     if (nd < dis[v]) {
                         dis[v] = nd;
                         uint32_t new_bucket = nd / DELTA;
+                        // 批量 resize，减少扩容次数
                         if (new_bucket >= buckets.size()) {
-                            buckets.resize(new_bucket + 1);
+                            buckets.resize(new_bucket + 1024);  // 多预留一些
                         }
                         buckets[new_bucket].push_back(v);
                     }
