@@ -13,6 +13,21 @@ echo "  Container: $CONTAINER_NAME"
 echo "========================================"
 echo ""
 
+# Copy source files to container
+echo "[1/3] Copying source files to container..."
+hpcgame cp sssp.cpp ${CONTAINER_NAME}:/partition-data/
+echo "✓ Files copied"
+echo ""
+
+# Remove old binary to ensure fresh compilation
+echo "[2/3] Recompiling..."
+hpcgame exec ${CONTAINER_NAME} bash -c "cd /partition-data && rm -f sssp && g++ -O3 -std=c++20 -flto -march=native -fopenmp -pthread -o sssp main.cpp sssp.cpp"
+echo "✓ Compilation successful"
+echo ""
+
+echo "[3/3] Running tests..."
+echo ""
+
 # Array of test cases: name n m base_score perf_score limit goal
 # Format: "name|n|m|base_score|perf_score|limit|goal"
 declare -a tests=(
