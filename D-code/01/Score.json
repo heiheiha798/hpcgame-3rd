@@ -1,0 +1,62 @@
+{
+  "version": 0,
+  "jobs": [
+    {
+      "name": "Test 1 (n=1e5, m=2e5)",
+      "score": 67.48618591312862,
+      "scoreScale": 20,
+      "status": "Partial",
+      "tests": null,
+      "summary": "Time: 0.014297s (goal: 0.005s, limit: 30.0s)\nScore: 13.50 / 20 (base: 10, perf: 10)\n<br /><pre>Time: 0.014297 seconds\n</pre>\n<pre>Comparing outputs...\nUser output: /data/problem_files/0.out\nExpected output: /problem/1.out\nNumber of nodes: 100000\nUser output size: 800000 bytes\nExpected output size: 800000 bytes\nExpected size (N*8): 800000 bytes\nSUCCESS: Outputs match!\n</pre>"
+    },
+    {
+      "name": "Test 2 (n=1e5, m=1e7)",
+      "score": 30.18555052109021,
+      "scoreScale": 20,
+      "status": "Partial",
+      "tests": null,
+      "summary": "Time: 0.867796s (goal: 0.060s, limit: 120.0s)\nScore: 6.04 / 20 (base: 5, perf: 15)\n<br /><pre>Time: 0.867796 seconds\n</pre>\n<pre>Comparing outputs...\nUser output: /data/problem_files/1.out\nExpected output: /problem/2.out\nNumber of nodes: 100000\nUser output size: 800000 bytes\nExpected output size: 800000 bytes\nExpected size (N*8): 800000 bytes\nSUCCESS: Outputs match!\n</pre>"
+    },
+    {
+      "name": "Test 3 (n=1e6, m=20e7)",
+      "score": 52.84598145994865,
+      "scoreScale": 10,
+      "status": "Partial",
+      "tests": null,
+      "summary": "Time: 21.082358s (goal: 1.200s, limit: 1500.0s)\nScore: 5.28 / 10 (base: 5, perf: 5)\n<br /><pre>Time: 21.082358 seconds\n</pre>\n<pre>Comparing outputs...\nUser output: /data/problem_files/2.out\nExpected output: /problem/3.out\nNumber of nodes: 1000000\nUser output size: 8000000 bytes\nExpected output size: 8000000 bytes\nExpected size (N*8): 8000000 bytes\nSUCCESS: Outputs match!\n</pre>"
+    },
+    {
+      "name": "Test 4 (n=1e6, m=100e7)",
+      "score": 52.5606573160773,
+      "scoreScale": 10,
+      "status": "Partial",
+      "tests": null,
+      "summary": "Time: 107.394300s (goal: 5.500s, limit: 6600.0s)\nScore: 5.26 / 10 (base: 5, perf: 5)\n<br /><pre>Time: 107.394300 seconds\n</pre>\n<pre>Comparing outputs...\nUser output: /data/problem_files/3.out\nExpected output: /problem/4.out\nNumber of nodes: 1000000\nUser output size: 8000000 bytes\nExpected output size: 8000000 bytes\nExpected size (N*8): 8000000 bytes\nSUCCESS: Outputs match!\n</pre>"
+    },
+    {
+      "name": "Test 5 (n=1e7, m=1e7)",
+      "score": 11.22313672081269,
+      "scoreScale": 10,
+      "status": "Partial",
+      "tests": null,
+      "summary": "Time: 1.782033s (goal: 0.200s, limit: 180.0s)\nScore: 1.12 / 10 (base: 0, perf: 10)\n<br /><pre>Time: 1.782033 seconds\n</pre>\n<pre>Comparing outputs...\nUser output: /data/problem_files/4.out\nExpected output: /problem/5.out\nNumber of nodes: 10000000\nUser output size: 80000000 bytes\nExpected output size: 80000000 bytes\nExpected size (N*8): 80000000 bytes\nSUCCESS: Outputs match!\n</pre>"
+    },
+    {
+      "name": "Test 6 (n=1e7, m=2e7)",
+      "score": 12.71112728450735,
+      "scoreScale": 15,
+      "status": "Partial",
+      "tests": null,
+      "summary": "Time: 2.753493s (goal: 0.350s, limit: 360.0s)\nScore: 1.91 / 15 (base: 0, perf: 15)\n<br /><pre>Time: 2.753493 seconds\n</pre>\n<pre>Comparing outputs...\nUser output: /data/problem_files/5.out\nExpected output: /problem/6.out\nNumber of nodes: 10000000\nUser output size: 80000000 bytes\nExpected output size: 80000000 bytes\nExpected size (N*8): 80000000 bytes\nSUCCESS: Outputs match!\n</pre>"
+    },
+    {
+      "name": "Test 7 (n=1e7, m=10e7)",
+      "score": 13.856403321102748,
+      "scoreScale": 15,
+      "status": "Partial",
+      "tests": null,
+      "summary": "Time: 10.103632s (goal: 1.400s, limit: 1200.0s)\nScore: 2.08 / 15 (base: 0, perf: 15)\n<br /><pre>Time: 10.103632 seconds\n</pre>\n<pre>Comparing outputs...\nUser output: /data/problem_files/6.out\nExpected output: /problem/7.out\nNumber of nodes: 10000000\nUser output size: 80000000 bytes\nExpected output size: 80000000 bytes\nExpected size (N*8): 80000000 bytes\nSUCCESS: Outputs match!\n</pre>"
+    }
+  ],
+  "summary": "Total Score: 35.18 / 100<br/>Formula: base_score + perf_score * min(goal/time, 1)"
+}
