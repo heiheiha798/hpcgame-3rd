@@ -26,9 +26,8 @@ struct CSRGraph {
     }
 };
 
-// Unified parallel CSR graph building
-CSRGraph build_csr_parallel(uint32_t n, uint32_t m, uint32_t *edges) {
-    double t_start = omp_get_wtime();
+// Build method A: Atomic fill (better for Test1, Test5, Test6, Test7)
+CSRGraph build_csr_atomic(uint32_t n, uint32_t m, uint32_t *edges) {
     CSRGraph g(n, m);
 
     // Parallel degree counting
@@ -38,8 +37,6 @@ CSRGraph build_csr_parallel(uint32_t n, uint32_t m, uint32_t *edges) {
         #pragma omp atomic
         deg[edges[i * 3]]++;
     }
-
-    double t_deg = omp_get_wtime();
 
     // Build offset array (serial prefix sum)
     g.off = new uint32_t[n + 1];
@@ -52,8 +49,6 @@ CSRGraph build_csr_parallel(uint32_t n, uint32_t m, uint32_t *edges) {
     g.to = new uint32_t[m];
     g.w = new uint32_t[m];
 
-    double t_alloc = omp_get_wtime();
-
     // Parallel CSR filling
     memcpy(deg, g.off, n * sizeof(uint32_t));
     #pragma omp parallel for
@@ -64,6 +59,113 @@ CSRGraph build_csr_parallel(uint32_t n, uint32_t m, uint32_t *edges) {
         p = deg[u]++;
         g.to[p] = edges[i * 3 + 1];
         g.w[p] = edges[i * 3 + 2];
+    }
+
+    delete[] deg;
+    return g;
+}
+
+// Build method B: Lock-free with thread-local histogram (better for Test2, Test3, Test4)
+CSRGraph build_csr_lockfree(uint32_t n, uint32_t m, uint32_t *edges) {
+    double t_start = omp_get_wtime();
+    CSRGraph g(n, m);
+
+    int nt = omp_get_max_threads();
+
+    // Phase 1: Parallel degree counting with thread-local reduction
+    uint32_t *deg = new uint32_t[n]();
+    #pragma omp parallel
+    {
+        std::vector<uint32_t> local_deg(n, 0);
+        #pragma omp for schedule(static)
+        for (uint32_t i = 0; i < m; i++) {
+            local_deg[edges[i * 3]]++;
+        }
+        #pragma omp critical
+        {
+            for (uint32_t i = 0; i < n; i++) {
+                deg[i] += local_deg[i];
+            }
+        }
+    }
+
+    double t_deg = omp_get_wtime();
+
+    // Phase 2: Build global offset array (serial prefix sum)
+    g.off = new uint32_t[n + 1];
+    g.off[0] = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        g.off[i + 1] = g.off[i] + deg[i];
+    }
+
+    // Allocate edge arrays
+    g.to = new uint32_t[m];
+    g.w = new uint32_t[m];
+
+    double t_alloc = omp_get_wtime();
+
+    // Phase 3: Lock-free fill using thread-private histogram method
+    // Step 3.1: First pass - each thread counts degrees for its chunk and stores in thread-local array
+    std::vector<uint32_t*> thread_local_deg(nt);
+
+    #pragma omp parallel
+    {
+        int tid = omp_get_thread_num();
+        uint32_t chunk_size = (m + nt - 1) / nt;
+        uint32_t start = tid * chunk_size;
+        uint32_t end = (start + chunk_size < m) ? start + chunk_size : m;
+
+        // Allocate and initialize thread-local degree array
+        thread_local_deg[tid] = new uint32_t[n]();
+        uint32_t *local_deg = thread_local_deg[tid];
+
+        for (uint32_t i = start; i < end; i++) {
+            local_deg[edges[i * 3]]++;
+        }
+    }
+
+    // Step 3.2: Calculate prefix sum to get thread starting positions
+    std::vector<uint32_t*> thread_start_pos(nt);
+    for (int tid = 0; tid < nt; tid++) {
+        thread_start_pos[tid] = new uint32_t[n];
+    }
+
+    for (uint32_t u = 0; u < n; u++) {
+        uint32_t acc = g.off[u];
+        for (int tid = 0; tid < nt; tid++) {
+            thread_start_pos[tid][u] = acc;
+            acc += thread_local_deg[tid][u];
+        }
+    }
+
+    // Step 3.3: Second pass - lock-free parallel fill
+    #pragma omp parallel
+    {
+        int tid = omp_get_thread_num();
+        uint32_t chunk_size = (m + nt - 1) / nt;
+        uint32_t start = tid * chunk_size;
+        uint32_t end = (start + chunk_size < m) ? start + chunk_size : m;
+
+        uint32_t *start_pos = thread_start_pos[tid];
+        uint32_t *local_written = new uint32_t[n]();
+
+        for (uint32_t i = start; i < end; i++) {
+            uint32_t u = edges[i * 3];
+            uint32_t v = edges[i * 3 + 1];
+            uint32_t weight = edges[i * 3 + 2];
+
+            uint32_t global_idx = start_pos[u] + local_written[u]++;
+            g.to[global_idx] = v;
+            g.w[global_idx] = weight;
+        }
+
+        delete[] local_written;
+    }
+
+    // Cleanup temporary arrays
+    for (int tid = 0; tid < nt; tid++) {
+        delete[] thread_local_deg[tid];
+        delete[] thread_start_pos[tid];
     }
 
     delete[] deg;
@@ -258,79 +360,58 @@ void dijkstra_parallel(uint32_t n, const uint32_t *off, const uint32_t *to, cons
 }
 
 // ============================================================================
-// Test Case 1: n=100000, m=200000 (Small sparse graph)
-// Strategy: Dial's Algorithm with tuned DELTA
+// Test Case 1: n=100000, m=200000 -> Use ATOMIC (04: 18.36 > 05: 14.62)
 // ============================================================================
-
 void solve_test1(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
-    CSRGraph g = build_csr_parallel(n, m, edges);
+    CSRGraph g = build_csr_atomic(n, m, edges);
     dijkstra_dial(n, g.off, g.to, g.w, dis, 200000, 800);
 }
 
 // ============================================================================
-// Test Case 2: n=100000, m=10000000 (Small n, dense graph)
-// Strategy: Dial's Algorithm with tuned DELTA
+// Test Case 2: n=100000, m=10000000 -> Use LOCK-FREE (04: 14.61 < 05: 17.94)
 // ============================================================================
-
 void solve_test2(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
-    CSRGraph g = build_csr_parallel(n, m, edges);
+    CSRGraph g = build_csr_lockfree(n, m, edges);
     dijkstra_dial(n, g.off, g.to, g.w, dis, 150000, 2000);
 }
 
 // ============================================================================
-// Test Case 3: n=1000000, m=200000000 (Large graph)
-// Strategy: Parallel Delta-stepping
+// Test Case 3: n=1000000, m=200000000 -> Use LOCK-FREE (04: 8.55 < 05: 9.64)
 // ============================================================================
 void solve_test3(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
-    CSRGraph g = build_csr_parallel(n, m, edges);
-
-    // Run parallel delta-stepping with tuned parameters
+    CSRGraph g = build_csr_lockfree(n, m, edges);
     dijkstra_parallel(n, g.off, g.to, g.w, dis, 5000, 50000, 512);
 }
 
 // ============================================================================
-// Test Case 4: n=1000000, m=1000000000 (Very large dense graph)
-// Strategy: Parallel Delta-stepping with larger delta
+// Test Case 4: n=1000000, m=1000000000 -> Use LOCK-FREE (04: 8.50 < 05: 10.00)
 // ============================================================================
 void solve_test4(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
-    CSRGraph g = build_csr_parallel(n, m, edges);
-
-    // Run parallel delta-stepping with larger delta for dense graph
+    CSRGraph g = build_csr_lockfree(n, m, edges);
     dijkstra_parallel(n, g.off, g.to, g.w, dis, 8000, 50000, 512);
 }
 
 // ============================================================================
-// Test Case 5: n=10000000, m=10000000 (Very large sparse graph)
-// Strategy: Parallel Delta-stepping with optimized parameters
+// Test Case 5: n=10000000, m=10000000 -> Use ATOMIC (04: 3.06 > 05: 1.47)
 // ============================================================================
 void solve_test5(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
-    CSRGraph g = build_csr_parallel(n, m, edges);
-
-    // Run parallel delta-stepping with optimized parameters for sparse graph
-    // Larger DELTA reduces bucket count, lower dedup_threshold reduces overhead
+    CSRGraph g = build_csr_atomic(n, m, edges);
     dijkstra_parallel(n, g.off, g.to, g.w, dis, 10000, 3000, 32);
 }
 
 // ============================================================================
-// Test Case 6: n=10000000, m=20000000 (Very large, sparse)
-// Strategy: Parallel Delta-stepping with small delta
+// Test Case 6: n=10000000, m=20000000 -> Use ATOMIC (04: 6.27 > 05: 3.48)
 // ============================================================================
 void solve_test6(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
-    CSRGraph g = build_csr_parallel(n, m, edges);
-
-    // Run parallel delta-stepping with optimized delta
-    // Increased DELTA reduces bucket count, lower dedup_threshold for sparse graph
+    CSRGraph g = build_csr_atomic(n, m, edges);
     dijkstra_parallel(n, g.off, g.to, g.w, dis, 6000, 10000, 128);
 }
 
 // ============================================================================
-// Test Case 7: n=10000000, m=100000000 (Very large, medium density)
-// Strategy: Parallel Delta-stepping with medium delta
+// Test Case 7: n=10000000, m=100000000 -> Use ATOMIC (04: 10.57 > 05: 8.66)
 // ============================================================================
 void solve_test7(uint32_t n, uint32_t m, uint32_t *edges, uint64_t *dis) {
-    CSRGraph g = build_csr_parallel(n, m, edges);
-
-    // Run parallel delta-stepping with medium delta
+    CSRGraph g = build_csr_atomic(n, m, edges);
     dijkstra_parallel(n, g.off, g.to, g.w, dis, 4000, 30000, 256);
 }
 
