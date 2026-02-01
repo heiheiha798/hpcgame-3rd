@@ -1,0 +1,46 @@
+{
+  "version": 0,
+  "jobs": [
+    {
+      "name": "Test 1 (N=2049)",
+      "score": 70.46992334038865,
+      "scoreScale": 10,
+      "status": "Partial",
+      "tests": null,
+      "summary": "Time: 0.117924s (goal: 0.100s, limit: 1.0s)\nScore: 7.05 / 10\nFormula: min(10, 10^(0.100/time))\n<br /><pre>Time: 0.117924 seconds\nProblem size: N = 2049\nStarting solver...\nSolver finished in 0.117924 seconds.\nPerformance: 48.63 GFLOPS (approx)\n</pre>\n<pre>Checking solution correctness...\nInput file: /problem/input_2049.bin\nUser output: /data/problem_files/0.out\nMatrix size N: 2049\n---------------------------------------\nChecker Result:\nMatrix Size N   : 2049\n||b||           : 2.606409e+02\n||Ax - b||      : 4.095093e-10\nRelative Error  : 1.571163e-12\nThreshold       : 1.000000e-05\n---------------------------------------\n[PASSED] Answer is correct.\n</pre>"
+    },
+    {
+      "name": "Test 2 (N=4096)",
+      "score": 100,
+      "scoreScale": 20,
+      "status": "Accepted",
+      "tests": null,
+      "summary": "Time: 0.727683s (goal: 0.800s, limit: 5.0s)\nScore: 20.00 / 20\nFormula: min(20, 20^(0.800/time))\n<br /><pre>Time: 0.727683 seconds\nProblem size: N = 4096\nStarting solver...\nSolver finished in 0.727683 seconds.\nPerformance: 62.96 GFLOPS (approx)\n</pre>\n<pre>Checking solution correctness...\nInput file: /problem/input_4096.bin\nUser output: /data/problem_files/1.out\nMatrix size N: 4096\n---------------------------------------\nChecker Result:\nMatrix Size N   : 4096\n||b||           : 3.731027e+02\n||Ax - b||      : 1.434534e-08\nRelative Error  : 3.844878e-11\nThreshold       : 1.000000e-05\n---------------------------------------\n[PASSED] Answer is correct.\n</pre>"
+    },
+    {
+      "name": "Test 3 (N=8192)",
+      "score": 100,
+      "scoreScale": 20,
+      "status": "Accepted",
+      "tests": null,
+      "summary": "Time: 4.930039s (goal: 5.300s, limit: 15.0s)\nScore: 20.00 / 20\nFormula: min(20, 20^(5.300/time))\n<br /><pre>Time: 4.930039 seconds\nProblem size: N = 8192\nStarting solver...\nSolver finished in 4.930039 seconds.\nPerformance: 74.34 GFLOPS (approx)\n</pre>\n<pre>Checking solution correctness...\nInput file: /problem/input_8192.bin\nUser output: /data/problem_files/2.out\nMatrix size N: 8192\n---------------------------------------\nChecker Result:\nMatrix Size N   : 8192\n||b||           : 5.222121e+02\n||Ax - b||      : 1.915761e-06\nRelative Error  : 3.668550e-09\nThreshold       : 1.000000e-05\n---------------------------------------\n[PASSED] Answer is correct.\n</pre>"
+    },
+    {
+      "name": "Test 4 (N=16384)",
+      "score": 100,
+      "scoreScale": 20,
+      "status": "Accepted",
+      "tests": null,
+      "summary": "Time: 34.199274s (goal: 36.500s, limit: 90.0s)\nScore: 20.00 / 20\nFormula: min(20, 20^(36.500/time))\n<br /><pre>Time: 34.199274 seconds\nProblem size: N = 16384\nStarting solver...\nSolver finished in 34.199274 seconds.\nPerformance: 85.73 GFLOPS (approx)\n</pre>\n<pre>Checking solution correctness...\nInput file: /problem/input_16384.bin\nUser output: /data/problem_files/3.out\nMatrix size N: 16384\n---------------------------------------\nChecker Result:\nMatrix Size N   : 16384\n||b||           : 7.353242e+02\n||Ax - b||      : 2.149306e-06\nRelative Error  : 2.922936e-09\nThreshold       : 1.000000e-05\n---------------------------------------\n[PASSED] Answer is correct.\n</pre>"
+    },
+    {
+      "name": "Test 5 (N=32768)",
+      "score": 42.42116519697154,
+      "scoreScale": 30,
+      "status": "Partial",
+      "tests": null,
+      "summary": "Time: 358.348074s (goal: 268.000s, limit: 600.0s)\nScore: 12.73 / 30\nFormula: min(30, 30^(268.000/time))\n<br /><pre>Time: 358.348074 seconds\nProblem size: N = 32768\nStarting solver...\nSolver finished in 358.348074 seconds.\nPerformance: 65.46 GFLOPS (approx)\n</pre>\n<pre>Checking solution correctness...\nInput file: /problem/input_32768.bin\nUser output: /data/problem_files/4.out\nMatrix size N: 32768\n---------------------------------------\nChecker Result:\nMatrix Size N   : 32768\n||b||           : 1.042560e+03\n||Ax - b||      : 6.865212e-07\nRelative Error  : 6.584958e-10\nThreshold       : 1.000000e-05\n---------------------------------------\n[PASSED] Answer is correct.\n</pre>"
+    }
+  ],
+  "summary": "Total Score: 79.77 / 100<br/>Formula: min(u, u^(t_0/t))"
+}
