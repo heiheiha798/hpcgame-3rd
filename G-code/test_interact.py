@@ -4,11 +4,12 @@
 nsys profile -o prefill_profile --force-overwrite true --trace-fork-before-exec=true python3 test_interact.py
 """
 
-"""Simple test script to interact with prefill.py"""
+"""Simple test script to interact with prefill.py, aligned with interact.py logic"""
 import subprocess
 import sys
 import json
 import time
+import random
 from transformers import AutoTokenizer
 from datasets import load_dataset
 
@@ -16,6 +17,7 @@ MODEL_PATH = "/data/home/tianjianyang/code/hpc/models"
 DATASET_PATH = "/data/home/tianjianyang/code/hpc/datasets"
 
 def main():
+    random.seed(42) # Same seed as interact.py
     print("Loading tokenizer...")
     tokenizer = AutoTokenizer.from_pretrained(MODEL_PATH)
 
@@ -24,20 +26,21 @@ def main():
 
     print(f"Dataset size: {len(dataset)} examples")
 
-    # Take first 100 examples
+    # Take N random examples (same as interact.py logic)
+    N = 100  # Same as interact.py
     text_input = []
-    for i in range(200):  # Try more to get 100 valid inputs
-        messages = dataset[i]["messages"]
+    while True:
+        messages = random.choice(dataset)["messages"]
         try:
             input_text = tokenizer.apply_chat_template(
                 messages, tokenize=False, add_generation_prompt=False
             )
             if len(input_text) < 2048:  # Skip overly long inputs
                 text_input.append(input_text)
-            if len(text_input) >= 100:  # Stop when we have enough
+            if len(text_input) >= N:  # Stop when we have enough
                 break
         except Exception as e:
-            print(f"Error processing example {i}: {e}")
+            print(f"Error processing example: {e}")
             continue
 
     print(f"Selected {len(text_input)} valid inputs")
@@ -68,6 +71,7 @@ def main():
 
     # Send input
     print("Sending inputs...")
+    start = time.time()
     input_data = json.dumps(text_input)
     proc.stdin.write(f"{input_data}\n")
     proc.stdin.flush()
@@ -86,6 +90,7 @@ def main():
         outputs.append(line)
 
     print(f"\nReceived {len(outputs)} outputs")
+    print(f"total time: {time.time() - start}")
 
     # Clean up
     proc.terminate()

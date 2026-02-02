@@ -12,8 +12,6 @@ parser.add_argument('--model', help='Model Path', required=True)
 parser.add_argument('--batch_size', type=int, default=32, help='Batch size for processing (max ~44 with full offload)')
 args = parser.parse_args()
 
-print(f"Loading model from {args.model}...", flush=True)
-
 tokenizer = AutoTokenizer.from_pretrained(args.model)
 
 # Load model to CPU first
@@ -23,8 +21,6 @@ model = Qwen3ForCausalLM.from_pretrained(
     dtype=torch.bfloat16,
     low_cpu_mem_usage=True,
 ).eval()
-
-print(f"Model loaded. Total layers: {len(model.model.layers)}", flush=True)
 
 total_layers = len(model.model.layers)
 
@@ -42,21 +38,18 @@ class MLPPipelineOffloadingManager:
     def __init__(self, model):
         self.model = model
         self.total_layers = len(model.model.layers)
-        
+
         # CUDA stream for async transfer
         self.transfer_stream = torch.cuda.Stream()
-        
+
         # Setup model placement
         self._setup_model_placement()
-        
+
         # Setup ping-pong buffers
         self._setup_pingpong_buffers()
         
-        print(f"MLP Pipeline Manager: Full offload mode")
-        
     def _setup_model_placement(self):
         """Place model components on GPU/CPU"""
-        print("Setting up model placement...")
         
         # Always on GPU: embeddings, norm, lm_head
         self.model.model.embed_tokens.to('cuda')
@@ -79,13 +72,9 @@ class MLPPipelineOffloadingManager:
             offload_mlp_params += layer.mlp.gate_proj.weight.numel()
             offload_mlp_params += layer.mlp.up_proj.weight.numel()
             offload_mlp_params += layer.mlp.down_proj.weight.numel()
-        
-        print(f"Attention (GPU): {total_attn_params/1e6:.1f}M")
-        print(f"MLP (all offloaded): {offload_mlp_params/1e6:.1f}M")
-        
+
     def _setup_pingpong_buffers(self):
         """Create ping-pong buffers for all MLP components"""
-        print(f"Creating ping-pong buffers for full MLP...")
         
         # Template from first layer
         template_mlp = self.model.model.layers[0].mlp
@@ -105,7 +94,6 @@ class MLPPipelineOffloadingManager:
         self.cpu_pinned_up = []
         self.cpu_pinned_down = []
         
-        print(f"Cloning and pinning MLP weights to CPU...")
         for layer_idx in range(self.total_layers):
             layer = self.model.model.layers[layer_idx]
             
@@ -124,8 +112,6 @@ class MLPPipelineOffloadingManager:
             layer.mlp.down_proj.weight.data = pinned_down
         
         component_size = self.ping_gate.numel() * 2 / 1e9
-        print(f"Buffers: {component_size:.3f}GB per component, {component_size*3:.3f}GB per buffer")
-        print(f"Offload per iteration: {component_size*3*64:.2f}GB")
         
         # State tracking
         self.current_buffer = None
@@ -199,7 +185,6 @@ position_ids_buffer = torch.arange(MAX_SEQ_LEN, dtype=torch.long, device='cuda')
 cache_position_buffer = torch.arange(MAX_SEQ_LEN, device='cuda')
 
 # Warmup: Run one dummy forward to let CUDA allocator finish initial allocations
-print("Warming up CUDA allocator...", flush=True)
 with torch.no_grad():
     dummy_ids = torch.tensor([[1, 2]], device='cuda')
     dummy_pos = position_ids_buffer[:, :2]
