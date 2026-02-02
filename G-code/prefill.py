@@ -32,13 +32,83 @@ model.model.embed_tokens.to('cuda')
 model.model.norm.to('cuda')
 model.lm_head.to('cuda')
 
-# Initial state: first gpu_layers on GPU, rest on CPU
-print(f"Initial setup: Moving layers 0-{gpu_layers-1} to GPU, layers {gpu_layers}-{total_layers-1} to CPU", flush=True)
+# Pinned Memory Pool Manager for CPU-side layers
+class PinnedMemoryPool:
+    """Manages pinned memory buffers for CPU-side layers"""
+    def __init__(self, num_buffers, layer_template):
+        self.num_buffers = num_buffers
+        self.layer_template = layer_template
+        self.buffers = []
+
+        # Pre-allocate pinned memory buffers
+        print(f"Allocating {num_buffers} pinned memory buffers...")
+        for i in range(num_buffers):
+            buf = {}
+            for name, param in layer_template.named_parameters():
+                # Allocate pinned buffer with same shape as parameter
+                buf[name] = param.data.clone().pin_memory().to('cpu')
+            self.buffers.append(buf)
+        print(f"Pinned memory pool initialized: {num_buffers} buffers x ~1GB each")
+
+    def get_buffer(self, layer_idx):
+        """Get pinned buffer for a layer (round-robin)"""
+        buf_idx = layer_idx % self.num_buffers
+        return self.buffers[buf_idx]
+
+
+# GPU Memory Pool Manager
+class GPUMemoryPool:
+    """Manages GPU memory buffers for layers"""
+    def __init__(self, num_buffers, layer_template):
+        self.num_buffers = num_buffers
+        self.layer_template = layer_template
+        self.buffers = []
+
+        # Pre-allocate GPU memory buffers
+        print(f"Allocating {num_buffers} GPU memory buffers...")
+        for i in range(num_buffers):
+            buf = {}
+            for name, param in layer_template.named_parameters():
+                # Allocate GPU buffer with same shape and dtype as parameter
+                buf[name] = torch.empty_like(param.data, device='cuda')
+            self.buffers.append(buf)
+        print(f"GPU memory pool initialized: {num_buffers} buffers x ~1GB each")
+
+    def get_buffer(self, layer_idx):
+        """Get GPU buffer for a layer (round-robin)"""
+        buf_idx = layer_idx % self.num_buffers
+        return self.buffers[buf_idx]
+
+    def load_layer_to_buffer(self, layer_idx, layer):
+        """Load layer parameters to GPU buffer"""
+        buf = self.get_buffer(layer_idx)
+        for name, param in layer.named_parameters():
+            buf[name].copy_(param.data)
+
+# Initialize memory pools
+cpu_pinned_layers = 30  # Enough for ~24 CPU layers
+gpu_buffer_layers = gpu_layers  # Match the number of GPU layers
+
+pinned_pool = PinnedMemoryPool(cpu_pinned_layers, model.model.layers[0])
+gpu_pool = GPUMemoryPool(gpu_buffer_layers, model.model.layers[0])
+
+# Initial state: load first gpu_layers to GPU buffers, rest to pinned CPU buffers
+print(f"Initial setup: Loading layers 0-{gpu_layers-1} to GPU buffers, layers {gpu_layers}-{total_layers-1} to pinned CPU buffers", flush=True)
 for i in range(total_layers):
+    layer = model.model.layers[i]
     if i < gpu_layers:
-        model.model.layers[i].to('cuda')
+        # Load to GPU buffer
+        gpu_pool.load_layer_to_buffer(i, layer)
+        # Point layer parameters to GPU buffer
+        gpu_buf = gpu_pool.get_buffer(i)
+        for name, param in layer.named_parameters():
+            param.data = gpu_buf[name]
     else:
-        model.model.layers[i].to('cpu')
+        # Keep on CPU, point to pinned buffer
+        layer.to('cpu')
+        pinned_buf = pinned_pool.get_buffer(i)
+        for name, param in layer.named_parameters():
+            param.data.copy_(pinned_buf[name])
 
 print('ready', flush=True)
 
@@ -60,17 +130,28 @@ text = json.loads(input())
 # Process each text separately
 for t_idx, t in enumerate(text):
     # Reset layer state for each text (circular buffer strategy)
-    # First move ALL layers to CPU to clear GPU
     if t_idx > 0:
-        # Move all layers to CPU first
+        # Move all layers to pinned CPU buffers
         for i in range(total_layers):
-            model.model.layers[i].to('cpu')
+            pinned_buf = pinned_pool.get_buffer(i)
+            layer = model.model.layers[i]
+            for name, param in layer.named_parameters():
+                if param.data.device.type == 'cuda':
+                    pinned_buf[name].copy_(param.data)
+                param.data = pinned_buf[name]
+
         torch.cuda.empty_cache()
         torch.cuda.synchronize()
 
-        # Then move first gpu_layers back to GPU
+        # Load first gpu_layers to GPU buffers
         for i in range(gpu_layers):
-            model.model.layers[i].to('cuda')
+            gpu_pool.load_layer_to_buffer(i, model.model.layers[i])
+            gpu_buf = gpu_pool.get_buffer(i)
+            layer = model.model.layers[i]
+            for name, param in layer.named_parameters():
+                param.data = gpu_buf[name]
+
+        torch.cuda.synchronize()
         torch.cuda.empty_cache()
 
     input_dict = tokenizer(t, return_tensors="pt")
@@ -89,17 +170,27 @@ for t_idx, t in enumerate(text):
         for layer_idx in range(total_layers):
             layer = model.model.layers[layer_idx]
 
-            # Move old layer to CPU BEFORE loading new one (to free memory)
-            # This creates circular behavior: after layer 63, we load layer 0 again
+            # Before loading new layer, move old layer to pinned CPU
             old_layer_idx = layer_idx - gpu_layers
             if old_layer_idx >= 0:
-                model.model.layers[old_layer_idx].to('cpu')
-                torch.cuda.empty_cache()  # Force memory cleanup
+                pinned_buf = pinned_pool.get_buffer(old_layer_idx)
+                old_layer = model.model.layers[old_layer_idx]
+                for name, param in old_layer.named_parameters():
+                    if param.data.device.type == 'cuda':
+                        # Async copy GPU -> pinned CPU
+                        pinned_buf[name].copy_(param.data, non_blocking=True)
+                    param.data = pinned_buf[name]
 
-            # Ensure current layer is on GPU
+            # Load current layer to GPU buffer if not already there
             if next(layer.parameters()).device.type != 'cuda':
-                layer.to('cuda', non_blocking=True)
-                torch.cuda.synchronize()  # Wait for transfer to complete
+                # Load from pinned CPU to GPU buffer
+                pinned_buf = pinned_pool.get_buffer(layer_idx)
+                gpu_pool.load_layer_to_buffer(layer_idx, layer)
+                gpu_buf = gpu_pool.get_buffer(layer_idx)
+
+                # Point layer parameters to GPU buffer
+                for name, param in layer.named_parameters():
+                    param.data = gpu_buf[name]
 
             # Prepare attention mask
             causal_mask = _get_causal_mask(attention_mask, input_ids)
