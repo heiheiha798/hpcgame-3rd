@@ -101,10 +101,16 @@ class MLPPipelineOffloadingManager:
         self.cpu_pinned_gate = []
         self.cpu_pinned_up = []
         
+        print(f"Cloning and pinning offloaded weights to CPU...")
         for layer_idx in range(self.total_layers):
             layer = self.model.model.layers[layer_idx]
             self.cpu_pinned_gate.append(layer.mlp.gate_proj.weight.data.clone().pin_memory())
             self.cpu_pinned_up.append(layer.mlp.up_proj.weight.data.clone().pin_memory())
+            
+            # IMPORTANT: Replace weight.data immediately to trigger munmap now (not in forward)
+            # This avoids 115ms munmap delay on first text
+            layer.mlp.gate_proj.weight.data = self.cpu_pinned_gate[-1]
+            layer.mlp.up_proj.weight.data = self.cpu_pinned_up[-1]
         
         gate_size = self.ping_gate.numel() * 2 / 1e9
         up_size = self.ping_up.numel() * 2 / 1e9
