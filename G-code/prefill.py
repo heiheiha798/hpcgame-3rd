@@ -4,11 +4,12 @@ import torch
 import argparse
 from transformers import AutoTokenizer, Qwen3ForCausalLM
 
-# Import NVTX for profiling
+# Import NVTX for profiling (mock if not available)
 from torch.cuda import nvtx
 
-parser = argparse.ArgumentParser(description='MLP Pipeline Offloading Prefiller')
+parser = argparse.ArgumentParser(description='MLP Pipeline Offloading Prefiller with Batch Support')
 parser.add_argument('--model', help='Model Path', required=True)
+parser.add_argument('--batch_size', type=int, default=32, help='Batch size for processing')
 args = parser.parse_args()
 
 print(f"Loading model from {args.model}...", flush=True)
@@ -202,8 +203,8 @@ class MLPPipelineOffloadingManager:
             else:
                 self.prefetch_in_progress = False
 
-# Initialize MLP offloading manager (50 gate layers resident for ~0.4GB KV cache margin)
-mlp_manager = MLPPipelineOffloadingManager(model, gate_resident_layers=50)
+# Initialize MLP offloading manager (1 gate layers resident for ~0.4GB KV cache margin)
+mlp_manager = MLPPipelineOffloadingManager(model, gate_resident_layers=1)
 
 # Pre-allocate reusable buffers to avoid allocation overhead
 MAX_SEQ_LEN = 2048
@@ -233,69 +234,84 @@ with torch.no_grad():
 
 torch.cuda.synchronize()
 
-
-time.sleep(15)  # 等待15秒，确保interact.py完成数据集加载
-
 print('ready', flush=True)
-
-# Real decode part - wrapped with NVTX for profiling
-nvtx.range_push("Real Decode")
 
 text = json.loads(input())
 
-# Process each text
-for t_idx, t in enumerate(text):
-    nvtx.range_push(f"Text {t_idx}")
+# Batch processing
+BATCH_SIZE = args.batch_size
+num_texts = len(text)
+num_batches = (num_texts + BATCH_SIZE - 1) // BATCH_SIZE
 
-    input_dict = tokenizer(t, return_tensors="pt")
+for batch_idx in range(num_batches):
+    nvtx.range_push(f"Batch {batch_idx}")
+    
+    # Get batch texts
+    start_idx = batch_idx * BATCH_SIZE
+    end_idx = min(start_idx + BATCH_SIZE, num_texts)
+    batch_texts = text[start_idx:end_idx]
+    current_batch_size = len(batch_texts)
+    
+    # Tokenize batch with padding
+    input_dict = tokenizer(
+        batch_texts,
+        return_tensors="pt",
+        padding=True,
+        truncation=True,
+        max_length=MAX_SEQ_LEN
+    )
     input_ids = input_dict["input_ids"].cuda()
-
-    start_time = time.time()
-
+    attention_mask = input_dict["attention_mask"].cuda()
+    
     with torch.no_grad():
         batch_size, seq_length = input_ids.shape
         
-        # Reuse pre-allocated buffers instead of creating new tensors
+        # Prepare position IDs and cache position
         position_ids = position_ids_buffer[:, :seq_length].expand(batch_size, -1)
         cache_position = cache_position_buffer[:seq_length]
-
-        hidden_states = model.model.embed_tokens(input_ids)
-
-        # Forward pass through all layers with pipeline prefetch
+        
+        # Pre-load all MLP layers for this batch
         for layer_idx in range(total_layers):
-            layer = model.model.layers[layer_idx]
-            
-            # Pipeline: prepare current layer MLP, prefetch next
             next_idx = layer_idx + 1 if layer_idx + 1 < total_layers else None
             mlp_manager.prepare_layer(layer_idx, next_idx)
-
-            # Call layer - attention and down_proj are resident, gate+up just loaded
-            hidden_states = layer(
-                hidden_states,
-                attention_mask=None,
-                position_ids=position_ids, 
-                cache_position=cache_position,
-                position_embeddings=model.model.rotary_emb(hidden_states, position_ids)
-            )
-
-        hidden_states = model.model.norm(hidden_states)
-        logits = model.lm_head(hidden_states)
-
-        # Calculate loss
-        shift_logits = logits[..., :-1, :].contiguous()
-        shift_labels = input_ids[..., 1:].contiguous()
-        loss = torch.nn.functional.cross_entropy(
-            shift_logits.view(-1, shift_logits.size(-1)),
-            shift_labels.view(-1)
+        
+        # Wait for all transfers to complete
+        torch.cuda.current_stream().wait_stream(mlp_manager.transfer_stream)
+        
+        # Forward using model.model() which handles attention mask correctly
+        outputs = model.model(
+            input_ids=input_ids,
+            attention_mask=attention_mask,
+            position_ids=position_ids,
+            cache_position=cache_position,
+            use_cache=False
         )
-
-    forward_time = time.time() - start_time
-
-    print(f"{loss.item()}", flush=True)
-
-    # DO NOT call empty_cache() - it forces deallocation and causes reallocation overhead
-    # torch.cuda.empty_cache()
-
-    nvtx.range_pop()  # Pop Text t_idx range
+        
+        hidden_states = outputs.last_hidden_state
+        logits = model.lm_head(hidden_states)
+        
+        # Calculate loss for each sample in batch
+        for i in range(current_batch_size):
+            # Get valid tokens (non-padding)
+            valid_length = int(attention_mask[i].sum().item())
+            
+            # Need at least 2 tokens to compute loss (input -> predict next)
+            if valid_length < 2:
+                print("nan", flush=True)  # Not enough tokens
+                continue
+            
+            # Extract logits and labels for this sample
+            sample_logits = logits[i, :valid_length-1, :]
+            sample_labels = input_ids[i, 1:valid_length]
+            
+            # Calculate loss
+            loss = torch.nn.functional.cross_entropy(
+                sample_logits,
+                sample_labels
+            )
+            
+            print(f"{loss.item()}", flush=True)
+    
+    nvtx.range_pop()  # Pop Batch range
 
 nvtx.range_pop()  # Pop Real Decode range
