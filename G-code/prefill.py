@@ -29,14 +29,18 @@ total_layers = len(model.model.layers)
 
 class MLPPipelineOffloadingManager:
     """
-    Pipeline MLP offloading: 
-    - down_proj: resident on GPU for all layers
-    - gate_proj + up_proj: offloaded, using ping-pong buffers
+    Optimized pipeline MLP offloading to maximize GPU memory usage:
+    - down_proj: ALL layers resident on GPU (16.78GB)
+    - gate_proj: First 52 layers resident, last 12 offloaded (13.71GB resident)
+    - up_proj: ALL layers offloaded, using ping-pong buffers (16.78GB offloaded)
+    
+    Total GPU: ~46GB, PCIe bandwidth: 59.4% of original
     """
     
-    def __init__(self, model):
+    def __init__(self, model, gate_resident_layers=52):
         self.model = model
         self.total_layers = len(model.model.layers)
+        self.gate_resident_layers = gate_resident_layers
         
         # CUDA stream for async transfer
         self.transfer_stream = torch.cuda.Stream()
@@ -47,7 +51,7 @@ class MLPPipelineOffloadingManager:
         # Setup ping-pong buffers
         self._setup_pingpong_buffers()
         
-        print(f"MLP Pipeline Manager initialized")
+        print(f"MLP Pipeline Manager: gate_resident={gate_resident_layers}/{self.total_layers}")
         
     def _setup_model_placement(self):
         """Place model components on GPU/CPU"""
@@ -71,19 +75,27 @@ class MLPPipelineOffloadingManager:
             layer.post_attention_layernorm.to('cuda')
             total_attn_params += sum(p.numel() for p in layer.self_attn.parameters())
             
-            # MLP: down_proj on GPU, gate_proj+up_proj offloaded
+            # MLP placement strategy:
+            # 1. down_proj: always on GPU
             layer.mlp.down_proj.to('cuda')
             resident_mlp_params += layer.mlp.down_proj.weight.numel()
             
-            offload_mlp_params += layer.mlp.gate_proj.weight.numel()
+            # 2. gate_proj: first N layers on GPU, rest offloaded
+            if layer_idx < self.gate_resident_layers:
+                layer.mlp.gate_proj.to('cuda')
+                resident_mlp_params += layer.mlp.gate_proj.weight.numel()
+            else:
+                offload_mlp_params += layer.mlp.gate_proj.weight.numel()
+            
+            # 3. up_proj: always offloaded
             offload_mlp_params += layer.mlp.up_proj.weight.numel()
         
         print(f"Attention: {total_attn_params/1e6:.1f}M")
-        print(f"MLP down_proj (resident): {resident_mlp_params/1e6:.1f}M")
-        print(f"MLP gate+up (offload): {offload_mlp_params/1e6:.1f}M")
+        print(f"MLP resident (down + {self.gate_resident_layers} gate): {resident_mlp_params/1e6:.1f}M")
+        print(f"MLP offload ({self.total_layers - self.gate_resident_layers} gate + 64 up): {offload_mlp_params/1e6:.1f}M")
         
     def _setup_pingpong_buffers(self):
-        """Create ping-pong buffers for gate_proj + up_proj"""
+        """Create ping-pong buffers for offloaded gate_proj + up_proj"""
         print(f"Creating ping-pong buffers...")
         
         # Template from first layer
@@ -97,33 +109,45 @@ class MLPPipelineOffloadingManager:
         self.pong_gate = torch.empty_like(template_mlp.gate_proj.weight, device='cuda')
         self.pong_up = torch.empty_like(template_mlp.up_proj.weight, device='cuda')
         
-        # CPU pinned memory for all layers
+        # CPU pinned memory for offloaded layers only
         self.cpu_pinned_gate = []
         self.cpu_pinned_up = []
         
         print(f"Cloning and pinning offloaded weights to CPU...")
         for layer_idx in range(self.total_layers):
             layer = self.model.model.layers[layer_idx]
-            self.cpu_pinned_gate.append(layer.mlp.gate_proj.weight.data.clone().pin_memory())
-            self.cpu_pinned_up.append(layer.mlp.up_proj.weight.data.clone().pin_memory())
             
-            # IMPORTANT: Replace weight.data immediately to trigger munmap now (not in forward)
-            # This avoids 115ms munmap delay on first text
-            layer.mlp.gate_proj.weight.data = self.cpu_pinned_gate[-1]
-            layer.mlp.up_proj.weight.data = self.cpu_pinned_up[-1]
+            # Gate: only offloaded layers
+            if layer_idx >= self.gate_resident_layers:
+                pinned_gate = layer.mlp.gate_proj.weight.data.clone().pin_memory()
+                self.cpu_pinned_gate.append(pinned_gate)
+                # Replace immediately to trigger munmap during init
+                layer.mlp.gate_proj.weight.data = pinned_gate
+            else:
+                self.cpu_pinned_gate.append(None)  # Placeholder for resident layers
+            
+            # Up: all layers offloaded
+            pinned_up = layer.mlp.up_proj.weight.data.clone().pin_memory()
+            self.cpu_pinned_up.append(pinned_up)
+            layer.mlp.up_proj.weight.data = pinned_up
         
         gate_size = self.ping_gate.numel() * 2 / 1e9
         up_size = self.ping_up.numel() * 2 / 1e9
-        print(f"Buffers ready: gate={gate_size:.3f}GB, up={up_size:.3f}GB per buffer")
+        offloaded_gate_layers = self.total_layers - self.gate_resident_layers
+        print(f"Buffers: gate={gate_size:.3f}GB, up={up_size:.3f}GB per buffer")
+        print(f"Offload per iteration: {offloaded_gate_layers*gate_size + self.total_layers*up_size:.2f}GB")
         
         # State tracking
         self.current_buffer = None
         self.prefetch_in_progress = False
         
     def _async_load_to_buffer(self, layer_idx, gate_buf, up_buf):
-        """Async load gate+up from CPU pinned to GPU buffer"""
+        """Async load offloaded gate+up from CPU pinned to GPU buffer"""
         with torch.cuda.stream(self.transfer_stream):
-            gate_buf.copy_(self.cpu_pinned_gate[layer_idx], non_blocking=True)
+            # Gate: only load if offloaded
+            if layer_idx >= self.gate_resident_layers:
+                gate_buf.copy_(self.cpu_pinned_gate[layer_idx], non_blocking=True)
+            # Up: always load (all offloaded)
             up_buf.copy_(self.cpu_pinned_up[layer_idx], non_blocking=True)
     
     def prepare_layer(self, layer_idx, prefetch_next_idx=None):
@@ -132,7 +156,7 @@ class MLPPipelineOffloadingManager:
         
         Pipeline:
         1. Wait for current layer's transfer to complete
-        2. Point MLP to the ready buffer
+        2. Point MLP to the ready buffer (only if offloaded)
         3. Async start loading next layer to the other buffer
         """
         layer = self.model.model.layers[layer_idx]
@@ -141,7 +165,10 @@ class MLPPipelineOffloadingManager:
             # First layer: load to ping buffer
             self._async_load_to_buffer(layer_idx, self.ping_gate, self.ping_up)
             torch.cuda.current_stream().wait_stream(self.transfer_stream)
-            layer.mlp.gate_proj.weight.data = self.ping_gate
+            
+            # Point to buffers (gate only if offloaded)
+            if layer_idx >= self.gate_resident_layers:
+                layer.mlp.gate_proj.weight.data = self.ping_gate
             layer.mlp.up_proj.weight.data = self.ping_up
             self.current_buffer = 'ping'
             
@@ -156,12 +183,14 @@ class MLPPipelineOffloadingManager:
             
             # Switch buffer
             if self.current_buffer == 'ping':
-                layer.mlp.gate_proj.weight.data = self.pong_gate
+                if layer_idx >= self.gate_resident_layers:
+                    layer.mlp.gate_proj.weight.data = self.pong_gate
                 layer.mlp.up_proj.weight.data = self.pong_up
                 self.current_buffer = 'pong'
                 next_gate_buf, next_up_buf = self.ping_gate, self.ping_up
             else:
-                layer.mlp.gate_proj.weight.data = self.ping_gate
+                if layer_idx >= self.gate_resident_layers:
+                    layer.mlp.gate_proj.weight.data = self.ping_gate
                 layer.mlp.up_proj.weight.data = self.ping_up
                 self.current_buffer = 'ping'
                 next_gate_buf, next_up_buf = self.pong_gate, self.pong_up
@@ -173,8 +202,8 @@ class MLPPipelineOffloadingManager:
             else:
                 self.prefetch_in_progress = False
 
-# Initialize MLP offloading manager
-mlp_manager = MLPPipelineOffloadingManager(model)
+# Initialize MLP offloading manager (50 gate layers resident for ~0.4GB KV cache margin)
+mlp_manager = MLPPipelineOffloadingManager(model, gate_resident_layers=50)
 
 # Pre-allocate reusable buffers to avoid allocation overhead
 MAX_SEQ_LEN = 2048
