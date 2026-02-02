@@ -92,23 +92,40 @@ gpu_buffer_layers = gpu_layers  # Match the number of GPU layers
 pinned_pool = PinnedMemoryPool(cpu_pinned_layers, model.model.layers[0])
 gpu_pool = GPUMemoryPool(gpu_buffer_layers, model.model.layers[0])
 
-# Initial state: load first gpu_layers to GPU buffers, rest to pinned CPU buffers
-print(f"Initial setup: Loading layers 0-{gpu_layers-1} to GPU buffers, layers {gpu_layers}-{total_layers-1} to pinned CPU buffers", flush=True)
-for i in range(total_layers):
+# Initial setup: use GPU to convert all layers to pinned memory
+print(f"Initial setup: Converting all layers to pinned memory via GPU...", flush=True)
+
+# Step 1: Load first gpu_layers to GPU buffers
+print(f"  Loading layers 0-{gpu_layers-1} to GPU buffers...", flush=True)
+for i in range(gpu_layers):
+    gpu_pool.load_layer_to_buffer(i, model.model.layers[i])
+    gpu_buf = gpu_pool.get_buffer(i)
     layer = model.model.layers[i]
-    if i < gpu_layers:
-        # Load to GPU buffer
-        gpu_pool.load_layer_to_buffer(i, layer)
-        # Point layer parameters to GPU buffer
-        gpu_buf = gpu_pool.get_buffer(i)
-        for name, param in layer.named_parameters():
-            param.data = gpu_buf[name]
-    else:
-        # Keep on CPU, point to pinned buffer
-        layer.to('cpu')
-        pinned_buf = pinned_pool.get_buffer(i)
-        for name, param in layer.named_parameters():
-            param.data.copy_(pinned_buf[name])
+    for name, param in layer.named_parameters():
+        param.data = gpu_buf[name]
+
+# Step 2: Convert remaining layers to pinned memory via GPU
+print(f"  Converting layers {gpu_layers}-{total_layers-1} to pinned via GPU...", flush=True)
+for i in range(gpu_layers, total_layers):
+    layer = model.model.layers[i]
+    gpu_buf_idx = i % gpu_buffer_layers
+
+    # Load to GPU buffer
+    gpu_pool.load_layer_to_buffer(gpu_buf_idx, layer)
+
+    # Copy from GPU buffer to pinned CPU buffer
+    gpu_buf = gpu_pool.get_buffer(gpu_buf_idx)
+    pinned_buf = pinned_pool.get_buffer(i)
+
+    for name, param in layer.named_parameters():
+        # GPU → Pinned CPU (fast, async-capable)
+        pinned_buf[name].copy_(gpu_buf[name])
+        # Point layer to pinned buffer
+        param.data = pinned_buf[name]
+
+    torch.cuda.synchronize()
+
+print(f"  All {total_layers} layers now using pinned memory!", flush=True)
 
 print('ready', flush=True)
 
