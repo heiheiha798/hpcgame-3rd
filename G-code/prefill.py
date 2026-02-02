@@ -232,6 +232,10 @@ with torch.no_grad():
     del dummy_ids, dummy_pos, dummy_cache_pos, dummy_hidden, dummy_logits
 
 torch.cuda.synchronize()
+
+
+time.sleep(15)  # 等待15秒，确保interact.py完成数据集加载
+
 print('ready', flush=True)
 
 # Real decode part - wrapped with NVTX for profiling

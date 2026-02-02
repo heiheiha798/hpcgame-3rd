@@ -1,0 +1,76 @@
+Runtime Error
+
+Activating Python virtual environment...
+pip installing roundpipe...
+Resolved 16 packages in 1.07s
+Downloading beartype (1.3MiB)
+Downloaded beartype
+Prepared 4 packages in 260ms
+Installed 4 packages in 15ms
+
+
+beartype==0.22.9
+
+ninja==1.13.0
+
+py-cpuinfo==9.0.0
+
+roundpipe==0.1.0 (from file:///data/roundpipe-0.1.0-py3-none-any.whl)
+pip installing flash_attn...
+Resolved 13 packages in 477ms
+Prepared 2 packages in 174ms
+Installed 2 packages in 3ms
+
+einops==0.8.2
+
+flash-attn==2.8.3 (from file:///data/flash_attn-2.8.3-py3-none-any.whl)
+Running prefill evaluation...
+Model path: /problem/models/Qwen3-32B
+Dataset path: /problem/datasets/NuminaMath-CoT
+
+
+Generating train split:   0%|          | 0/859494 [00:00<?, ? examples/s]
+Generating train split:   2%|▏         | 20000/859494 [00:00<00:04, 189648.92 examples/s]
+Generating train split:   5%|▌         | 43000/859494 [00:00<00:03, 208592.72 examples/s]
+Generating train split:   8%|▊         | 66000/859494 [00:00<00:03, 212719.05 examples/s]
+Generating train split:  10%|█         | 88000/859494 [00:00<00:03, 212681.96 examples/s]
+Generating train split:  13%|█▎        | 111000/859494 [00:00<00:03, 213830.61 examples/s]
+Generating train split:  16%|█▌        | 134000/859494 [00:00<00:03, 217147.92 examples/s]
+Generating train split:  18%|█▊        | 156000/859494 [00:00<00:03, 215694.38 examples/s]
+Generating train split:  22%|██▏       | 186899/859494 [00:00<00:03, 209526.66 examples/s]
+Generating train split:  25%|██▌       | 217899/859494 [00:01<00:03, 205029.35 examples/s]
+Generating train split:  29%|██▊       | 246899/859494 [00:01<00:03, 196596.02 examples/s]
+Generating train split:  32%|███▏      | 275899/859494 [00:01<00:03, 192575.93 examples/s]
+Generating train split:  36%|███▌      | 305899/859494 [00:01<00:02, 189931.01 examples/s]
+Generating train split:  39%|███▉      | 333899/859494 [00:01<00:02, 183881.18 examples/s]
+Generating train split:  42%|████▏     | 360798/859494 [00:01<00:02, 178541.01 examples/s]
+Generating train split:  44%|████▍     | 381798/859494 [00:01<00:02, 183923.08 examples/s]
+Generating train split:  48%|████▊     | 410798/859494 [00:02<00:02, 184954.77 examples/s]
+Generating train split:  50%|█████     | 431798/859494 [00:02<00:02, 187072.80 examples/s]
+Generating train split:  53%|█████▎    | 457798/859494 [00:02<00:02, 179494.69 examples/s]
+Generating train split:  56%|█████▋    | 483798/859494 [00:02<00:02, 175078.57 examples/s]
+Generating train split:  59%|█████▉    | 506798/859494 [00:02<00:01, 185601.61 examples/s]
+Generating train split:  62%|██████▏   | 529697/859494 [00:02<00:01, 193896.75 examples/s]
+Generating train split:  64%|██████▍   | 553697/859494 [00:02<00:01, 203012.43 examples/s]
+Generating train split:  67%|██████▋   | 578697/859494 [00:02<00:01, 211822.33 examples/s]
+Generating train split:  70%|███████   | 603697/859494 [00:03<00:01, 220787.51 examples/s]
+Generating train split:  73%|███████▎  | 626697/859494 [00:03<00:01, 221172.99 examples/s]
+Generating train split:  76%|███████▌  | 652697/859494 [00:03<00:00, 225940.61 examples/s]
+Generating train split:  79%|███████▉  | 678697/859494 [00:03<00:00, 231251.19 examples/s]
+Generating train split:  82%|████████▏ | 702596/859494 [00:03<00:00, 231339.36 examples/s]
+Generating train split:  85%|████████▍ | 726596/859494 [00:03<00:00, 229184.25 examples/s]
+Generating train split:  87%|████████▋ | 750596/859494 [00:03<00:00, 229319.37 examples/s]
+Generating train split:  90%|█████████ | 775596/859494 [00:03<00:00, 231696.58 examples/s]
+Generating train split:  93%|█████████▎| 801596/859494 [00:03<00:00, 235083.13 examples/s]
+Generating train split:  96%|█████████▌| 826596/859494 [00:04<00:00, 237362.16 examples/s]
+Generating train split:  99%|█████████▉| 850596/859494 [00:04<00:00, 236855.93 examples/s]
+Generating train split: 100%|██████████| 859494/859494 [00:04<00:00, 208037.52 examples/s]
+
+
+Generating test split:   0%|          | 0/100 [00:00<?, ? examples/s]
+Generating test split: 100%|██████████| 100/100 [00:00<00:00, 41417.04 examples/s]
+Prepared 100 input texts
+prefill.py did not signal readiness, got: Loading model from /problem/models/Qwen3-32B...
+prefill.py stderr:
+prefill.py stderr: Loading checkpoint shards:   0%|          | 0/17 [00:00<?, ?it/s]
+prefill.py stderr: Loading checkpoint shards: 100%|██████████| 17/17 [00:00<00:00, 459.45it/s]

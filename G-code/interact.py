@@ -6,8 +6,8 @@ import sys
 import threading
 from queue import Queue, Empty
 
-MODEL_PATH = "/data/models/Qwen3-32B"
-DATASET_PATH = "/data/datasets/NuminaMath-CoT"
+MODEL_PATH = "/data/home/tianjianyang/code/hpc/models"
+DATASET_PATH = "/data/home/tianjianyang/code/hpc/datasets"
 
 class PrefillClient:
     """Lightweight wrapper around a running prefill.py process."""
