@@ -176,6 +176,33 @@ class MLPPipelineOffloadingManager:
 # Initialize MLP offloading manager
 mlp_manager = MLPPipelineOffloadingManager(model)
 
+# Pre-allocate reusable buffers to avoid allocation overhead
+MAX_SEQ_LEN = 2048
+position_ids_buffer = torch.arange(MAX_SEQ_LEN, dtype=torch.long, device='cuda').unsqueeze(0)
+cache_position_buffer = torch.arange(MAX_SEQ_LEN, device='cuda')
+
+# Warmup: Run one dummy forward to let CUDA allocator finish initial allocations
+print("Warming up CUDA allocator...", flush=True)
+with torch.no_grad():
+    dummy_ids = torch.tensor([[1, 2]], device='cuda')
+    dummy_pos = position_ids_buffer[:, :2]
+    dummy_cache_pos = cache_position_buffer[:2]
+    dummy_hidden = model.model.embed_tokens(dummy_ids)
+    
+    for layer_idx in range(total_layers):
+        mlp_manager.prepare_layer(layer_idx, layer_idx + 1 if layer_idx + 1 < total_layers else None)
+        dummy_hidden = model.model.layers[layer_idx](
+            dummy_hidden,
+            attention_mask=None,
+            position_ids=dummy_pos,
+            cache_position=dummy_cache_pos,
+            position_embeddings=model.model.rotary_emb(dummy_hidden, dummy_pos)
+        )
+    dummy_hidden = model.model.norm(dummy_hidden)
+    dummy_logits = model.lm_head(dummy_hidden)
+    del dummy_ids, dummy_pos, dummy_cache_pos, dummy_hidden, dummy_logits
+
+torch.cuda.synchronize()
 print('ready', flush=True)
 
 # Real decode part - wrapped with NVTX for profiling
@@ -194,8 +221,10 @@ for t_idx, t in enumerate(text):
 
     with torch.no_grad():
         batch_size, seq_length = input_ids.shape
-        position_ids = torch.arange(seq_length, dtype=torch.long, device=input_ids.device).unsqueeze(0).expand(batch_size, -1)
-        cache_position = torch.arange(seq_length, device=input_ids.device)
+        
+        # Reuse pre-allocated buffers instead of creating new tensors
+        position_ids = position_ids_buffer[:, :seq_length].expand(batch_size, -1)
+        cache_position = cache_position_buffer[:seq_length]
 
         hidden_states = model.model.embed_tokens(input_ids)
 
@@ -231,8 +260,8 @@ for t_idx, t in enumerate(text):
 
     print(f"{loss.item()}", flush=True)
 
-    # Clean up
-    torch.cuda.empty_cache()
+    # DO NOT call empty_cache() - it forces deallocation and causes reallocation overhead
+    # torch.cuda.empty_cache()
 
     nvtx.range_pop()  # Pop Text t_idx range
 
