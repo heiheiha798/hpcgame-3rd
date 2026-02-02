@@ -4,10 +4,8 @@ import torch
 import argparse
 from transformers import AutoTokenizer, Qwen3ForCausalLM
 
-parser = argparse.ArgumentParser(description='MLP Offloading Optimized Prefiller')
+parser = argparse.ArgumentParser(description='MLP Pipeline Offloading Prefiller')
 parser.add_argument('--model', help='Model Path', required=True)
-parser.add_argument('--mlp_cache_size', type=int, default=4, help='Number of MLP layers to cache on GPU')
-parser.add_argument('--prefetch_ahead', type=int, default=1, help='Prefetch MLP layers ahead of time')
 args = parser.parse_args()
 
 print(f"Loading model from {args.model}...", flush=True)
@@ -26,185 +24,158 @@ print(f"Model loaded. Total layers: {len(model.model.layers)}", flush=True)
 
 total_layers = len(model.model.layers)
 
-# Move embedding, norm, and lm_head to GPU (always needed)
-model.model.embed_tokens.to('cuda')
-model.model.norm.to('cuda')
-model.lm_head.to('cuda')
-
-class MLPOffloadingManager:
-    """专门针对MLP层的offloading管理器"""
+class MLPPipelineOffloadingManager:
+    """
+    Pipeline MLP offloading: 
+    - down_proj: resident on GPU for all layers
+    - gate_proj + up_proj: offloaded, using ping-pong buffers
+    """
     
-    def __init__(self, model, mlp_cache_size=4):
+    def __init__(self, model):
         self.model = model
-        self.mlp_cache_size = mlp_cache_size
         self.total_layers = len(model.model.layers)
         
-        # 分析并移动attention到GPU
-        self._setup_attention_on_gpu()
+        # CUDA stream for async transfer
+        self.transfer_stream = torch.cuda.Stream()
         
-        # 创建MLP缓存
-        self._setup_mlp_cache()
+        # Setup model placement
+        self._setup_model_placement()
         
-        # 当前缓存状态
-        self.cached_mlp_layers = set()
-        self.mlp_cache_queue = []  # LRU queue
+        # Setup ping-pong buffers
+        self._setup_pingpong_buffers()
         
-        print(f"MLP Offloading Manager initialized: cache_size={mlp_cache_size}")
+        print(f"MLP Pipeline Manager initialized")
         
-    def _setup_attention_on_gpu(self):
-        """将所有attention组件移到GPU"""
-        print("Moving all attention components to GPU...")
+    def _setup_model_placement(self):
+        """Place model components on GPU/CPU"""
+        print("Setting up model placement...")
+        
+        # Always on GPU: embeddings, norm, lm_head
+        self.model.model.embed_tokens.to('cuda')
+        self.model.model.norm.to('cuda')
+        self.model.lm_head.to('cuda')
         
         total_attn_params = 0
-        total_mlp_params = 0
+        resident_mlp_params = 0
+        offload_mlp_params = 0
         
         for layer_idx in range(self.total_layers):
             layer = self.model.model.layers[layer_idx]
             
-            # Move attention to GPU
-            if hasattr(layer, 'self_attn'):
-                layer.self_attn.to('cuda')
-                total_attn_params += sum(p.numel() for p in layer.self_attn.parameters())
-                
-            # Move layer norm to GPU (usually small)
-            if hasattr(layer, 'input_layernorm'):
-                layer.input_layernorm.to('cuda')
-            if hasattr(layer, 'post_attention_layernorm'):
-                layer.post_attention_layernorm.to('cuda')
-                
-            # Count MLP params (will stay on CPU initially)
-            if hasattr(layer, 'mlp'):
-                total_mlp_params += sum(p.numel() for p in layer.mlp.parameters())
-        
-        print(f"Attention params: {total_attn_params/1e6:.1f}M ({100*total_attn_params/(total_attn_params+total_mlp_params):.1f}%)")
-        print(f"MLP params: {total_mlp_params/1e6:.1f}M ({100*total_mlp_params/(total_attn_params+total_mlp_params):.1f}%)")
-        
-    def _setup_mlp_cache(self):
-        """设置MLP层的GPU缓存"""
-        if self.mlp_cache_size == 0:
-            return
+            # Attention + LayerNorms always on GPU
+            layer.self_attn.to('cuda')
+            layer.input_layernorm.to('cuda')
+            layer.post_attention_layernorm.to('cuda')
+            total_attn_params += sum(p.numel() for p in layer.self_attn.parameters())
             
-        print(f"Setting up MLP cache for {self.mlp_cache_size} layers...")
+            # MLP: down_proj on GPU, gate_proj+up_proj offloaded
+            layer.mlp.down_proj.to('cuda')
+            resident_mlp_params += layer.mlp.down_proj.weight.numel()
+            
+            offload_mlp_params += layer.mlp.gate_proj.weight.numel()
+            offload_mlp_params += layer.mlp.up_proj.weight.numel()
         
-        # 创建GPU缓存空间
-        sample_layer = self.model.model.layers[0]
-        if not hasattr(sample_layer, 'mlp'):
-            print("Warning: No MLP found in layers")
-            return
-            
-        self.mlp_gpu_cache = []
-        for i in range(self.mlp_cache_size):
-            cache_dict = {}
-            for name, param in sample_layer.mlp.named_parameters():
-                cache_dict[name] = torch.empty_like(param, device='cuda')
-            self.mlp_gpu_cache.append(cache_dict)
-            
-        # 创建CPU pinned memory备份
-        self.mlp_cpu_backup = []
+        print(f"Attention: {total_attn_params/1e6:.1f}M")
+        print(f"MLP down_proj (resident): {resident_mlp_params/1e6:.1f}M")
+        print(f"MLP gate+up (offload): {offload_mlp_params/1e6:.1f}M")
+        
+    def _setup_pingpong_buffers(self):
+        """Create ping-pong buffers for gate_proj + up_proj"""
+        print(f"Creating ping-pong buffers...")
+        
+        # Template from first layer
+        template_mlp = self.model.model.layers[0].mlp
+        
+        # Ping buffer: gate_proj + up_proj
+        self.ping_gate = torch.empty_like(template_mlp.gate_proj.weight, device='cuda')
+        self.ping_up = torch.empty_like(template_mlp.up_proj.weight, device='cuda')
+        
+        # Pong buffer: gate_proj + up_proj  
+        self.pong_gate = torch.empty_like(template_mlp.gate_proj.weight, device='cuda')
+        self.pong_up = torch.empty_like(template_mlp.up_proj.weight, device='cuda')
+        
+        # CPU pinned memory for all layers
+        self.cpu_pinned_gate = []
+        self.cpu_pinned_up = []
+        
         for layer_idx in range(self.total_layers):
             layer = self.model.model.layers[layer_idx]
-            backup_dict = {}
-            if hasattr(layer, 'mlp'):
-                for name, param in layer.mlp.named_parameters():
-                    backup_dict[name] = param.data.clone().pin_memory()
-            self.mlp_cpu_backup.append(backup_dict)
+            self.cpu_pinned_gate.append(layer.mlp.gate_proj.weight.data.clone().pin_memory())
+            self.cpu_pinned_up.append(layer.mlp.up_proj.weight.data.clone().pin_memory())
+        
+        gate_size = self.ping_gate.numel() * 2 / 1e9
+        up_size = self.ping_up.numel() * 2 / 1e9
+        print(f"Buffers ready: gate={gate_size:.3f}GB, up={up_size:.3f}GB per buffer")
+        
+        # State tracking
+        self.current_buffer = None
+        self.prefetch_in_progress = False
+        
+    def _async_load_to_buffer(self, layer_idx, gate_buf, up_buf):
+        """Async load gate+up from CPU pinned to GPU buffer"""
+        with torch.cuda.stream(self.transfer_stream):
+            gate_buf.copy_(self.cpu_pinned_gate[layer_idx], non_blocking=True)
+            up_buf.copy_(self.cpu_pinned_up[layer_idx], non_blocking=True)
     
-    def _load_mlp_to_cache(self, layer_idx, cache_idx):
-        """将MLP层加载到GPU缓存"""
+    def prepare_layer(self, layer_idx, prefetch_next_idx=None):
+        """
+        Prepare MLP for current layer and prefetch next
+        
+        Pipeline:
+        1. Wait for current layer's transfer to complete
+        2. Point MLP to the ready buffer
+        3. Async start loading next layer to the other buffer
+        """
         layer = self.model.model.layers[layer_idx]
-        if not hasattr(layer, 'mlp'):
-            return
-            
-        cache_dict = self.mlp_gpu_cache[cache_idx]
-        backup_dict = self.mlp_cpu_backup[layer_idx]
         
-        # Load from pinned CPU to GPU cache
-        for name, param in layer.mlp.named_parameters():
-            cache_dict[name].copy_(backup_dict[name], non_blocking=True)
-            param.data = cache_dict[name]
+        if layer_idx == 0:
+            # First layer: load to ping buffer
+            self._async_load_to_buffer(layer_idx, self.ping_gate, self.ping_up)
+            torch.cuda.current_stream().wait_stream(self.transfer_stream)
+            layer.mlp.gate_proj.weight.data = self.ping_gate
+            layer.mlp.up_proj.weight.data = self.ping_up
+            self.current_buffer = 'ping'
             
-    def _evict_mlp_from_cache(self, layer_idx):
-        """将MLP层从GPU缓存驱逐到CPU"""
-        layer = self.model.model.layers[layer_idx]
-        if not hasattr(layer, 'mlp'):
-            return
+            # Prefetch layer 1 to pong
+            if prefetch_next_idx is not None and prefetch_next_idx < self.total_layers:
+                self._async_load_to_buffer(prefetch_next_idx, self.pong_gate, self.pong_up)
+                self.prefetch_in_progress = True
+        else:
+            # Wait for prefetch to complete
+            if self.prefetch_in_progress:
+                torch.cuda.current_stream().wait_stream(self.transfer_stream)
             
-        backup_dict = self.mlp_cpu_backup[layer_idx]
-        
-        # Save to pinned CPU and point to CPU memory
-        for name, param in layer.mlp.named_parameters():
-            if param.device.type == 'cuda':
-                backup_dict[name].copy_(param.data, non_blocking=True)
-            param.data = backup_dict[name]
-    
-    def ensure_mlp_on_gpu(self, layer_idx):
-        """确保指定MLP层在GPU上"""
-        if self.mlp_cache_size == 0:
-            return
+            # Switch buffer
+            if self.current_buffer == 'ping':
+                layer.mlp.gate_proj.weight.data = self.pong_gate
+                layer.mlp.up_proj.weight.data = self.pong_up
+                self.current_buffer = 'pong'
+                next_gate_buf, next_up_buf = self.ping_gate, self.ping_up
+            else:
+                layer.mlp.gate_proj.weight.data = self.ping_gate
+                layer.mlp.up_proj.weight.data = self.ping_up
+                self.current_buffer = 'ping'
+                next_gate_buf, next_up_buf = self.pong_gate, self.pong_up
             
-        if layer_idx in self.cached_mlp_layers:
-            # Move to front of LRU queue
-            self.mlp_cache_queue.remove(layer_idx)
-            self.mlp_cache_queue.insert(0, layer_idx)
-            return
-            
-        # Need to load this MLP layer
-        if len(self.cached_mlp_layers) >= self.mlp_cache_size:
-            # Evict LRU layer
-            evict_layer_idx = self.mlp_cache_queue.pop()
-            self._evict_mlp_from_cache(evict_layer_idx)
-            self.cached_mlp_layers.remove(evict_layer_idx)
-            
-        # Load new layer
-        cache_idx = len(self.cached_mlp_layers)
-        self._load_mlp_to_cache(layer_idx, cache_idx)
-        self.cached_mlp_layers.add(layer_idx)
-        self.mlp_cache_queue.insert(0, layer_idx)
-        
-    def prefetch_mlp(self, layer_indices):
-        """预取MLP层"""
-        for layer_idx in layer_indices:
-            if layer_idx < self.total_layers and layer_idx not in self.cached_mlp_layers:
-                self.ensure_mlp_on_gpu(layer_idx)
-                
-    def get_cache_stats(self):
-        """获取缓存统计信息"""
-        return {
-            'cached_layers': list(self.cached_mlp_layers),
-            'cache_queue': self.mlp_cache_queue.copy(),
-            'cache_utilization': len(self.cached_mlp_layers) / self.mlp_cache_size if self.mlp_cache_size > 0 else 0
-        }
+            # Prefetch next layer to the other buffer
+            if prefetch_next_idx is not None and prefetch_next_idx < self.total_layers:
+                self._async_load_to_buffer(prefetch_next_idx, next_gate_buf, next_up_buf)
+                self.prefetch_in_progress = True
+            else:
+                self.prefetch_in_progress = False
 
 # Initialize MLP offloading manager
-mlp_manager = MLPOffloadingManager(model, args.mlp_cache_size)
+mlp_manager = MLPPipelineOffloadingManager(model)
 
 print('ready', flush=True)
-
-# Cache attention mask creation
-_attention_mask_cache = {}
-
-def _get_causal_mask(attention_mask, input_ids):
-    """Create causal mask for attention"""
-    cache_key = (input_ids.shape[1], input_ids.device)
-    if cache_key not in _attention_mask_cache:
-        seq_len = input_ids.shape[1]
-        causal_mask = torch.tril(torch.ones((seq_len, seq_len), dtype=torch.bool, device=input_ids.device))
-        _attention_mask_cache[cache_key] = causal_mask
-    return _attention_mask_cache[cache_key]
 
 text = json.loads(input())
 
 # Process each text
 for t_idx, t in enumerate(text):
     
-    # Prefetch strategy: load next few MLP layers
-    if args.prefetch_ahead > 0:
-        prefetch_layers = list(range(min(args.prefetch_ahead, total_layers)))
-        mlp_manager.prefetch_mlp(prefetch_layers)
-    
     input_dict = tokenizer(t, return_tensors="pt")
     input_ids = input_dict["input_ids"].cuda()
-    attention_mask = input_dict.get("attention_mask")
 
     start_time = time.time()
     
@@ -215,24 +186,18 @@ for t_idx, t in enumerate(text):
 
         hidden_states = model.model.embed_tokens(input_ids)
 
-        # Forward pass through all layers
+        # Forward pass through all layers with pipeline prefetch
         for layer_idx in range(total_layers):
             layer = model.model.layers[layer_idx]
             
-            # Ensure current MLP is on GPU
-            mlp_manager.ensure_mlp_on_gpu(layer_idx)
-            
-            # Prefetch next MLP layer(s) in background
-            if layer_idx + args.prefetch_ahead < total_layers:
-                mlp_manager.prefetch_mlp([layer_idx + args.prefetch_ahead])
-            
-            # Prepare attention mask
-            causal_mask = _get_causal_mask(attention_mask, input_ids)
+            # Pipeline: prepare current layer MLP, prefetch next
+            next_idx = layer_idx + 1 if layer_idx + 1 < total_layers else None
+            mlp_manager.prepare_layer(layer_idx, next_idx)
 
-            # Call layer - attention is always on GPU, MLP cached as needed
+            # Call layer - attention and down_proj are resident, gate+up just loaded
             hidden_states = layer(
                 hidden_states,
-                attention_mask=causal_mask,
+                attention_mask=None,
                 position_ids=position_ids, 
                 cache_position=cache_position,
                 position_embeddings=model.model.rotary_emb(hidden_states, position_ids)
@@ -250,13 +215,8 @@ for t_idx, t in enumerate(text):
         )
 
     forward_time = time.time() - start_time
-    cache_stats = mlp_manager.get_cache_stats()
     
-    print(f"{loss.item():.6f}", flush=True)
-    
-    # Optional: print cache stats for debugging
-    if t_idx == 0:
-        print(f"Cache stats: {cache_stats}", flush=True)
+    print(f"{loss.item()}", flush=True)
     
     # Clean up
     torch.cuda.empty_cache()
