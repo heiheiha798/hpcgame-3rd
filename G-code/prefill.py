@@ -4,6 +4,9 @@ import torch
 import argparse
 from transformers import AutoTokenizer, Qwen3ForCausalLM
 
+# Import NVTX for profiling
+from torch.cuda import nvtx
+
 parser = argparse.ArgumentParser(description='MLP Pipeline Offloading Prefiller')
 parser.add_argument('--model', help='Model Path', required=True)
 args = parser.parse_args()
@@ -169,16 +172,20 @@ mlp_manager = MLPPipelineOffloadingManager(model)
 
 print('ready', flush=True)
 
+# Real decode part - wrapped with NVTX for profiling
+nvtx.range_push("Real Decode")
+
 text = json.loads(input())
 
 # Process each text
 for t_idx, t in enumerate(text):
-    
+    nvtx.range_push(f"Text {t_idx}")
+
     input_dict = tokenizer(t, return_tensors="pt")
     input_ids = input_dict["input_ids"].cuda()
 
     start_time = time.time()
-    
+
     with torch.no_grad():
         batch_size, seq_length = input_ids.shape
         position_ids = torch.arange(seq_length, dtype=torch.long, device=input_ids.device).unsqueeze(0).expand(batch_size, -1)
@@ -215,8 +222,12 @@ for t_idx, t in enumerate(text):
         )
 
     forward_time = time.time() - start_time
-    
+
     print(f"{loss.item()}", flush=True)
-    
+
     # Clean up
     torch.cuda.empty_cache()
+
+    nvtx.range_pop()  # Pop Text t_idx range
+
+nvtx.range_pop()  # Pop Real Decode range
