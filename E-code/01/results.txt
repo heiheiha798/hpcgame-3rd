@@ -1,0 +1,226 @@
+Build pass
+
+Test Results
+SSYRK Correctness: ✗ Failed
+
+SSYR2K Correctness: ✗ Failed
+
+SSYRK Performance: ✗ Failed
+
+SSYR2K Performance: ✗ Failed
+
+Build Output
+=== OpenBLAS Debug Challenge Build ===
+Date: Mon Feb  2 05:36:40 UTC 2026
+Found patch file: /data/fix.patch
+
+
+=== Using OpenBLAS v0.3.31 from shared storage ===
+
+
+=== OpenBLAS version ===
+76f1be4 Merge pull request #5605 from OpenMathLib/develop
+
+
+=== Applying user patch ===
+patching file interface/gemm.c
+patching file interface/symm.c
+patching file interface/syr2k.c
+patching file interface/syrk.c
+patching file interface/trsm.c
+patch unexpectedly ends in middle of line
+Hunk #1 succeeded at 39 with fuzz 1.
+Patch applied successfully!
+
+
+=== Files modified by patch ===
+interface/gemm.c  | 33 ++++++++++++++++++++++++---------
+interface/symm.c  | 15 +++++++++++++++
+interface/syr2k.c | 15 +++++++++++++++
+interface/syrk.c  | 15 +++++++++++++++
+interface/trsm.c  | 15 +++++++++++++++
+5 files changed, 84 insertions(+), 9 deletions(-)
+
+
+=== Compiling OpenBLAS with clang (ARMV9SME target) ===
+Compiler versions:
+clang version 21.1.8 (Fedora 21.1.8-4.fc43)
+flang version 21.1.8 (Fedora 21.1.8-4.fc43)
+
+
+make: Warning: File 'Makefile.conf' has modification time 4.4 s in the future
+make[1]: Entering directory '/data/OpenBLAS/interface'
+make[1]: warning: -j96 forced in makefile: resetting jobserver mode.
+make[1]: Warning: File '../Makefile.conf' has modification time 4.4 s in the future
+clang -c -O2 -DSMALL_MATRIX_OPT -DGEMM_GEMV_FORWARD -DSBGEMM_GEMV_FORWARD -DBGEMM_GEMV_FORWARD -DMAX_STACK_ALLOC=2048 -fopenmp -Wall -DF_INTERFACE_GFORT -fPIC -DSMP_SERVER -DUSE_OPENMP -DNO_WARMUP -DMAX_CPU_NUMBER=96 -DMAX_PARALLEL_NUMBER=1 -DBUILD_BFLOAT16 -DBUILD_SINGLE=1 -DBUILD_DOUBLE=1 -DBUILD_COMPLEX=1 -DBUILD_COMPLEX16=1 -DVERSION=&quot;0.3.31&quot; -march=armv9-a+sve2+sme -UASMNAME -UASMFNAME -UNAME -UCNAME -UCHAR_NAME -UCHAR_CNAME -DASMNAME=bgemm -DASMFNAME=bgemm_ -DNAME=bgemm_ -DCNAME=bgemm -DCHAR_NAME=&quot;bgemm_&quot; -DCHAR_CNAME=&quot;bgemm&quot; -DNO_AFFINITY -I.. -I. -DBFLOAT16 -DBGEMM -UDOUBLE  -UCOMPLEX gemm.c -o bgemm.o
+clang -DCBLAS -DBGEMM -c -O2 -DSMALL_MATRIX_OPT -DGEMM_GEMV_FORWARD -DSBGEMM_GEMV_FORWARD -DBGEMM_GEMV_FORWARD -DMAX_STACK_ALLOC=2048 -fopenmp -Wall -DF_INTERFACE_GFORT -fPIC -DSMP_SERVER -DUSE_OPENMP -DNO_WARMUP -DMAX_CPU_NUMBER=96 -DMAX_PARALLEL_NUMBER=1 -DBUILD_BFLOAT16 -DBUILD_SINGLE=1 -DBUILD_DOUBLE=1 -DBUILD_COMPLEX=1 -DBUILD_COMPLEX16=1 -DVERSION=&quot;0.3.31&quot; -march=armv9-a+sve2+sme -UASMNAME -UASMFNAME -UNAME -UCNAME -UCHAR_NAME -UCHAR_CNAME -DASMNAME=cblas_bgemm -DASMFNAME=cblas_bgemm_ -DNAME=cblas_bgemm_ -DCNAME=cblas_bgemm -DCHAR_NAME=&quot;cblas_bgemm_&quot; -DCHAR_CNAME=&quot;cblas_bgemm&quot; -DNO_AFFINITY -I.. -I. -DBFLOAT16 -DBGEMM -UDOUBLE  -UCOMPLEX gemm.c -o cblas_bgemm.o
+clang -O2 -DSMALL_MATRIX_OPT -DGEMM_GEMV_FORWARD -DSBGEMM_GEMV_FORWARD -DBGEMM_GEMV_FORWARD -DMAX_STACK_ALLOC=2048 -fopenmp -Wall -DF_INTERFACE_GFORT -fPIC -DSMP_SERVER -DUSE_OPENMP -DNO_WARMUP -DMAX_CPU_NUMBER=96 -DMAX_PARALLEL_NUMBER=1 -DBUILD_BFLOAT16 -DBUILD_SINGLE=1 -DBUILD_DOUBLE=1 -DBUILD_COMPLEX=1 -DBUILD_COMPLEX16=1 -DVERSION=&quot;0.3.31&quot; -march=armv9-a+sve2+sme -UASMNAME -UASMFNAME -UNAME -UCNAME -UCHAR_NAME -UCHAR_CNAME -DASMNAME=bgemv -DASMFNAME=bgemv_ -DNAME=bgemv_ -DCNAME=bgemv -DCHAR_NAME=&quot;bgemv_&quot; -DCHAR_CNAME=&quot;bgemv&quot; -DNO_AFFINITY -I.. -I. -DBFLOAT16 -DBGEMM -UDOUBLE  -UCOMPLEX -DBGEMM -c sbgemv.c -o bgemv.o
+clang -DCBLAS -DBGEMM -c -O2 -DSMALL_MATRIX_OPT -DGEMM_GEMV_FORWARD -DSBGEMM_GEMV_FORWARD -DBGEMM_GEMV_FORWARD -DMAX_STACK_ALLOC=2048 -fopenmp -Wall -DF_INTERFACE_GFORT -fPIC -DSMP_SERVER -DUSE_OPENMP -DNO_WARMUP -DMAX_CPU_NUMBER=96 -DMAX_PARALLEL_NUMBER=1 -DBUILD_BFLOAT16 -DBUILD_SINGLE=1 -DBUILD_DOUBLE=1 -DBUILD_COMPLEX=1 -DBUILD_COMPLEX16=1 -DVERSION=&quot;0.3.31&quot; -march=armv9-a+sve2+sme -UASMNAME -UASMFNAME -UNAME -UCNAME -UCHAR_NAME -UCHAR_CNAME -DASMNAME=cblas_bgemv -DASMFNAME=cblas_bgemv_ -DNAME=cblas_bgemv_ -DCNAME=cblas_bgemv -DCHAR_NAME=&quot;cblas_bgemv_&quot; -DCHAR_CNAME=&quot;cblas_bgemv&quot; -DNO_AFFINITY -I.. -I. -DBFLOAT16 -DBGEMM -UDOUBLE  -UCOMPLEX sbgemv.c -o cblas_bgemv.o
+clang -O2 -DSMALL_MATRIX_OPT -DGEMM_GEMV_FORWARD -DSBGEMM_GEMV_FORWARD -DBGEMM_GEMV_FORWARD -DMAX_STACK_ALLOC=2048 -fopenmp -Wall -DF_INTERFACE_GFORT -fPIC -DSMP_SERVER -DUSE_OPENMP -DNO_WARMUP -DMAX_CPU_NUMBER=96 -DMAX_PARALLEL_NUMBER=1 -DBUILD_BFLOAT16 -DBUILD_SINGLE=1 -DBUILD_DOUBLE=1 -DBUILD_COMPLEX=1 -DBUILD_COMPLEX16=1 -DVERSION=&quot;0.3.31&quot; -march=armv9-a+sve2+sme -UASMNAME -UASMFNAME -UNAME -UCNAME -UCHAR_NAME -UCHAR_CNAME -DASMNAME=bscal -DASMFNAME=bscal_ -DNAME=bscal_ -DCNAME=bscal -DCHAR_NAME=&quot;bscal_&quot; -DCHAR_CNAME=&quot;bscal&quot; -DNO_AFFINITY -I.. -I. -DBFLOAT16 -DBGEMM -UDOUBLE  -UCOMPLEX -DBGEMM -c scal.c -o bscal.o
+clang -O2 -DSMALL_MATRIX_OPT -DGEMM_GEMV_FORWARD -DSBGEMM_GEMV_FORWARD -DBGEMM_GEMV_FORWARD -DMAX_STACK_ALLOC=2048 -fopenmp -Wall -DF_INTERFACE_GFORT -fPIC -DSMP_SERVER -DUSE_OPENMP -DNO_WARMUP -DMAX_CPU_NUMBER=96 -DMAX_PARALLEL_NUMBER=1 -DBUILD_BFLOAT16 -DBUILD_SINGLE=1 -DBUILD_DOUBLE=1 -DBUILD_COMPLEX=1 -DBUILD_COMPLEX16=1 -DVERSION=&quot;0.3.31&quot; -march=armv9-a+sve2+sme -UASMNAME -UASMFNAME -UNAME -UCNAME -UCHAR_NAME -UCHAR_CNAME -DASMNAME=cblas_bscal
+
+
+... (truncated) ...
+
+
+rtrs_UCN_single.o ctrtrs_LNU_single.o ctrtrs_LNN_single.o ctrtrs_LTU_single.o ctrtrs_LTN_single.o ctrtrs_LRU_single.o ctrtrs_LRN_single.o ctrtrs_LCU_single.o ctrtrs_LCN_single.o ctrtrs_UNU_parallel.o ctrtrs_UNN_parallel.o ctrtrs_UTU_parallel.o ctrtrs_UTN_parallel.o ctrtrs_URU_parallel.o ctrtrs_URN_parallel.o ctrtrs_UCU_parallel.o ctrtrs_UCN_parallel.o ctrtrs_LNU_parallel.o ctrtrs_LNN_parallel.o ctrtrs_LTU_parallel.o ctrtrs_LTN_parallel.o ctrtrs_LRU_parallel.o ctrtrs_LRN_parallel.o ctrtrs_LCU_parallel.o ctrtrs_LCN_parallel.o ztrtrs_UNU_single.o ztrtrs_UNN_single.o ztrtrs_UTU_single.o ztrtrs_UTN_single.o ztrtrs_URU_single.o ztrtrs_URN_single.o ztrtrs_UCU_single.o ztrtrs_UCN_single.o ztrtrs_LNU_single.o ztrtrs_LNN_single.o ztrtrs_LTU_single.o ztrtrs_LTN_single.o ztrtrs_LRU_single.o ztrtrs_LRN_single.o ztrtrs_LCU_single.o ztrtrs_LCN_single.o ztrtrs_UNU_parallel.o ztrtrs_UNN_parallel.o ztrtrs_UTU_parallel.o ztrtrs_UTN_parallel.o ztrtrs_URU_parallel.o ztrtrs_URN_parallel.o ztrtrs_UCU_parallel.o ztrtrs_UCN_parallel.o ztrtrs_LNU_parallel.o ztrtrs_LNN_parallel.o ztrtrs_LTU_parallel.o ztrtrs_LTN_parallel.o ztrtrs_LRU_parallel.o ztrtrs_LRN_parallel.o ztrtrs_LCU_parallel.o ztrtrs_LCN_parallel.o
+make[2]: Leaving directory '/data/OpenBLAS/lapack/trtrs'
+make[2]: Entering directory '/data/OpenBLAS/lapack/laed3'
+clang -c -O2 -DSMALL_MATRIX_OPT -DGEMM_GEMV_FORWARD -DSBGEMM_GEMV_FORWARD -DBGEMM_GEMV_FORWARD -DMAX_STACK_ALLOC=2048 -fopenmp -Wall -DF_INTERFACE_GFORT -fPIC -DSMP_SERVER -DUSE_OPENMP -DNO_WARMUP -DMAX_CPU_NUMBER=96 -DMAX_PARALLEL_NUMBER=1 -DBUILD_BFLOAT16 -DBUILD_SINGLE=1 -DBUILD_DOUBLE=1 -DBUILD_COMPLEX=1 -DBUILD_COMPLEX16=1 -DVERSION=&quot;0.3.31&quot; -march=armv9-a+sve2+sme -UASMNAME -UASMFNAME -UNAME -UCNAME -UCHAR_NAME -UCHAR_CNAME -DASMNAME=slaed3_single -DASMFNAME=slaed3_single_ -DNAME=slaed3_single_ -DCNAME=slaed3_single -DCHAR_NAME=&quot;slaed3_single_&quot; -DCHAR_CNAME=&quot;slaed3_single&quot; -DNO_AFFINITY -I../.. -UDOUBLE  -UCOMPLEX -UCOMPLEX -UDOUBLE laed3_single.c -o slaed3_single.o
+clang -c -O2 -DSMALL_MATRIX_OPT -DGEMM_GEMV_FORWARD -DSBGEMM_GEMV_FORWARD -DBGEMM_GEMV_FORWARD -DMAX_STACK_ALLOC=2048 -fopenmp -Wall -DF_INTERFACE_GFORT -fPIC -DSMP_SERVER -DUSE_OPENMP -DNO_WARMUP -DMAX_CPU_NUMBER=96 -DMAX_PARALLEL_NUMBER=1 -DBUILD_BFLOAT16 -DBUILD_SINGLE=1 -DBUILD_DOUBLE=1 -DBUILD_COMPLEX=1 -DBUILD_COMPLEX16=1 -DVERSION=&quot;0.3.31&quot; -march=armv9-a+sve2+sme -UASMNAME -UASMFNAME -UNAME -UCNAME -UCHAR_NAME -UCHAR_CNAME -DASMNAME=slaed3_parallel -DASMFNAME=slaed3_parallel_ -DNAME=slaed3_parallel_ -DCNAME=slaed3_parallel -DCHAR_NAME=&quot;slaed3_parallel_&quot; -DCHAR_CNAME=&quot;slaed3_parallel&quot; -DNO_AFFINITY -I../.. -UDOUBLE  -UCOMPLEX -UCOMPLEX -UDOUBLE laed3_parallel.c -o slaed3_parallel.o
+clang -c -O2 -DSMALL_MATRIX_OPT -DGEMM_GEMV_FORWARD -DSBGEMM_GEMV_FORWARD -DBGEMM_GEMV_FORWARD -DMAX_STACK_ALLOC=2048 -fopenmp -Wall -DF_INTERFACE_GFORT -fPIC -DSMP_SERVER -DUSE_OPENMP -DNO_WARMUP -DMAX_CPU_NUMBER=96 -DMAX_PARALLEL_NUMBER=1 -DBUILD_BFLOAT16 -DBUILD_SINGLE=1 -DBUILD_DOUBLE=1 -DBUILD_COMPLEX=1 -DBUILD_COMPLEX16=1 -DVERSION=&quot;0.3.31&quot; -march=armv9-a+sve2+sme -UASMNAME -UASMFNAME -UNAME -UCNAME -UCHAR_NAME -UCHAR_CNAME -DASMNAME=dlaed3_single -DASMFNAME=dlaed3_single_ -DNAME=dlaed3_single_ -DCNAME=dlaed3_single -DCHAR_NAME=&quot;dlaed3_single_&quot; -DCHAR_CNAME=&quot;dlaed3_single&quot; -DNO_AFFINITY -I../.. -DDOUBLE  -UCOMPLEX -UCOMPLEX -DDOUBLE laed3_single.c -o dlaed3_single.o
+clang -c -O2 -DSMALL_MATRIX_OPT -DGEMM_GEMV_FORWARD -DSBGEMM_GEMV_FORWARD -DBGEMM_GEMV_FORWARD -DMAX_STACK_ALLOC=2048 -fopenmp -Wall -DF_INTERFACE_GFORT -fPIC -DSMP_SERVER -DUSE_OPENMP -DNO_WARMUP -DMAX_CPU_NUMBER=96 -DMAX_PARALLEL_NUMBER=1 -DBUILD_BFLOAT16 -DBUILD_SINGLE=1 -DBUILD_DOUBLE=1 -DBUILD_COMPLEX=1 -DBUILD_COMPLEX16=1 -DVERSION=&quot;0.3.31&quot; -march=armv9-a+sve2+sme -UASMNAME -UASMFNAME -UNAME -UCNAME -UCHAR_NAME -UCHAR_CNAME -DASMNAME=dlaed3_parallel -DASMFNAME=dlaed3_parallel_ -DNAME=dlaed3_parallel_ -DCNAME=dlaed3_parallel -DCHAR_NAME=&quot;dlaed3_parallel_&quot; -DCHAR_CNAME=&quot;dlaed3_parallel&quot; -DNO_AFFINITY -I../.. -DDOUBLE  -UCOMPLEX -UCOMPLEX -DDOUBLE laed3_parallel.c -o dlaed3_parallel.o
+ar  -ru ../../libopenblas_armv9smep-r0.3.31.a slaed3_single.o slaed3_parallel.o dlaed3_single.o dlaed3_parallel.o
+make[2]: Leaving directory '/data/OpenBLAS/lapack/laed3'
+make[1]: Leaving directory '/data/OpenBLAS/lapack'
+make: warning:  Clock skew detected.  Your build may be incomplete.
+
+
+=== OpenBLAS libs built ===
+libopenblas.a size: 31
+
+
+=== Building test tools ===
+clang++ -O3 -std=c++17 -march=native -fopenmp gen.cpp -o gen
+clang++ -O3 -std=c++17 -march=native -fopenmp ref.cpp -o ref
+clang++ -O3 -std=c++17 -march=native -fopenmp -I/data/OpenBLAS test.cpp /data/OpenBLAS/libopenblas.a -o test
+clang++ -O3 -std=c++17 -march=native -fopenmp checker.cpp -o checker
+
+
+=== Build completed successfully! ===
+-rwxr-xr-x 1 root root  72712 Feb  2  2026 checker
+-rwxr-xr-x 1 root root  73112 Feb  2  2026 gen
+-rwxr-xr-x 1 root root  73008 Feb  2  2026 ref
+-rwxr-xr-x 1 root root 153816 Feb  2  2026 test
+
+Test Output
+=== OpenBLAS SSYRK/SSYR2K Test on Kunpeng 920 Pro (SME) ===
+Date: Mon Feb  2 05:37:30 UTC 2026
+
+=== CPU Information ===
+Architecture:                       aarch64
+CPU op-mode(s):                     64-bit
+Byte Order:                         Little Endian
+CPU(s):                             608
+On-line CPU(s) list:                0-607
+Vendor ID:                          HiSilicon
+Model name:                         -
+Model:                              0
+Thread(s) per core:                 1
+Core(s) per cluster:                304
+Socket(s):                          -
+Cluster(s):                         2
+Stepping:                           0x0
+Frequency boost:                    disabled
+CPU(s) scaling MHz:                 100%
+CPU max MHz:                        2000.0000
+CPU min MHz:                        1200.0000
+BogoMIPS:                           200.00
+Flags:                              fp asimd evtstrm aes pmull sha1 sha2 crc32 atomics fphp asimdhp cpuid asimdrdm jscvt fcma lrcpc dcpop sha3 sm3 sm4 asimddp sha512 sve asimdfhm dit uscat ilrcpc flagm ssbs sb dcpodp sve2 sveaes svepmull svebitperm svesha3 svesm4 flagm2 frint svei8mm svebf16 i8mm bf16 dgh ecv afp rpres sme smef64f64 smei8i32 smef16f32 smeb16f32 smef32f32 smefa64 wfxt
+L1d cache:                          19 MiB (608 instances)
+
+
+=== Running SSYRK correctness test (N=31, K=2) ===
+生成数据:
+操作: SSYRK
+参数: N=31, K=2, alpha=1.0, beta=0.0
+uplo=Upper, trans=NoTrans
+lda=32, ldb=0, ldc=32
+矩阵 A: 31 x 2 (0.00 MB)
+矩阵 C: 31 x 31 (0.00 MB)
+生成随机矩阵...
+写入文件: input_ssyrk.bin
+完成!
+Time: 0.000005 seconds
+参考答案生成器 (Naive 实现)
+操作: SSYRK
+参数: N=31, K=2, alpha=1.0, beta=0.0
+uplo=Upper, trans=NoTrans
+运行 naive 实现...
+写入参考答案: ref_ssyrk.bin
+完成!
+Time: 0.000087 seconds
+CBLAS 测试程序
+操作: SSYRK
+参数: N=31, K=2, alpha=1.0, beta=0.0
+uplo=Upper, trans=NoTrans
+运行 CBLAS 实现...
+耗时: 0.000087 秒
+性能: 0.02 GFLOPS
+写入结果: output_ssyrk.bin
+完成!
+误差检查器
+操作: SSYRK
+参数: N=31, K=2, ldc=32
+uplo=Upper
+误差容限: 1.000000e-04
+
+
+比较 ref_ssyrk.bin vs output_ssyrk.bin
+验证失败!
+错误元素数量: 240
+最大差异在 C[5,21]:
+ref  = 1.958808e-01
+test = -7.975257e-01
+diff = 9.934065e-01
+rel_diff = 5.071484e+00
+SSYRK_CORRECTNESS_FAILED
+
+
+=== Running SSYR2K correctness test (N=31, K=2) ===
+生成数据:
+操作: SSYR2K
+参数: N=31, K=2, alpha=1.0, beta=0.0
+uplo=Upper, trans=NoTrans
+lda=32, ldb=32, ldc=32
+矩阵 A: 31 x 2 (0.00 MB)
+矩阵 B: 31 x 2 (0.00 MB)
+矩阵 C: 31 x 31 (0.00 MB)
+生成随机矩阵...
+写入文件: input_ssyr2k.bin
+完成!
+Time: 0.000005 seconds
+参考答案生成器 (Naive 实现)
+操作: SSYR2K
+参数: N=31, K=2, alpha=1.0, beta=0.0
+uplo=Upper, trans=NoTrans
+运行 naive 实现...
+写入参考答案: ref_ssyr2k.bin
+完成!
+Time: 0.000179 seconds
+CBLAS 测试程序
+操作: SSYR2K
+参数: N=31, K=2, alpha=1.0, beta=0.0
+uplo=Upper, trans=NoTrans
+运行 CBLAS 实现...
+耗时: 0.000179 秒
+性能: 0.02 GFLOPS
+写入结果: output_ssyr2k.bin
+完成!
+误差检查器
+操作: SSYR2K
+参数: N=31, K=2, ldc=32
+uplo=Upper
+误差容限: 1.000000e-04
+
+
+比较 ref_ssyr2k.bin vs output_ssyr2k.bin
+验证失败!
+错误元素数量: 256
+最大差异在 C[28,28]:
+ref  = 8.055111e-01
+test = -1.511679e+00
+diff = 2.317190e+00
+rel_diff = 2.876671e+00
+SSYR2K_CORRECTNESS_FAILED
+
+
+=== Skipping SSYRK performance test (correctness failed) ===
+SSYRK_PERF_SKIPPED
+
+
+=== Skipping SSYR2K performance test (correctness failed) ===
+SSYR2K_PERF_SKIPPED
+
+
+=== All tests completed ===
