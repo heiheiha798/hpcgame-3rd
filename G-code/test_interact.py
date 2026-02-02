@@ -1,4 +1,9 @@
 #!/usr/bin/env python3
+
+"""
+nsys profile -o prefill_profile --force-overwrite true --trace-fork-before-exec=true python3 test_interact.py
+"""
+
 """Simple test script to interact with prefill.py"""
 import subprocess
 import sys
@@ -21,7 +26,7 @@ def main():
 
     # Take first 100 examples
     text_input = []
-    for i in range(1000):
+    for i in range(200):  # Try more to get 100 valid inputs
         messages = dataset[i]["messages"]
         try:
             input_text = tokenizer.apply_chat_template(
@@ -29,6 +34,8 @@ def main():
             )
             if len(input_text) < 2048:  # Skip overly long inputs
                 text_input.append(input_text)
+            if len(text_input) >= 100:  # Stop when we have enough
+                break
         except Exception as e:
             print(f"Error processing example {i}: {e}")
             continue
