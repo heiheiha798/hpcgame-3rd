@@ -242,54 +242,55 @@ for batch_idx in range(num_batches):
         position_ids = position_ids_buffer[:, :seq_length].expand(batch_size, -1)
         cache_position = cache_position_buffer[:seq_length]
         
-        # Pre-load all MLP layers for this batch
+        # Start with embeddings
+        hidden_states = model.model.embed_tokens(input_ids)
+        
+        # Layer-by-layer forward pass (same as warmup)
         for layer_idx in range(total_layers):
             next_idx = layer_idx + 1 if layer_idx + 1 < total_layers else None
             mlp_manager.prepare_layer(layer_idx, next_idx)
+            hidden_states = model.model.layers[layer_idx](
+                hidden_states,
+                attention_mask=None,
+                position_ids=position_ids,
+                cache_position=cache_position,
+                position_embeddings=model.model.rotary_emb(hidden_states, position_ids)
+            )
         
-        # Wait for all transfers to complete
-        torch.cuda.current_stream().wait_stream(mlp_manager.transfer_stream)
-        
-        # Forward using model.model() which handles attention mask correctly
-        outputs = model.model(
-            input_ids=input_ids,
-            attention_mask=attention_mask,
-            position_ids=position_ids,
-            cache_position=cache_position,
-            use_cache=False
-        )
-        
-        hidden_states = outputs.last_hidden_state
+        # Final norm and lm_head
+        hidden_states = model.model.norm(hidden_states)
         logits = model.lm_head(hidden_states)
         
         # Calculate loss for each sample in batch
+        # First shift logits and labels for next-token prediction
+        shift_logits = logits[..., :-1, :].contiguous()
+        shift_labels = input_ids[..., 1:].contiguous()
+        
         for i in range(current_batch_size):
             # Get valid tokens (non-padding)
             valid_length = int(attention_mask[i].sum().item())
             
             # Need at least 2 tokens to compute loss (input -> predict next)
             if valid_length < 2:
-                print("nan", flush=True)  # Not enough tokens
+                print("nan", flush=True)
                 continue
             
-            # Extract logits and labels for this sample
-            sample_logits = logits[i, :valid_length-1, :]
-            sample_labels = input_ids[i, 1:valid_length]
+            # Extract shifted logits and labels for valid tokens only
+            sample_shift_logits = shift_logits[i, :valid_length-1, :].contiguous()
+            sample_shift_labels = shift_labels[i, :valid_length-1].contiguous()
             
-            # Calculate loss
+            # Calculate loss with float32 for better precision
             loss = torch.nn.functional.cross_entropy(
-                sample_logits,
-                sample_labels
+                sample_shift_logits.view(-1, sample_shift_logits.size(-1)).float(),
+                sample_shift_labels.view(-1),
+                reduction='mean'
             )
             
             print(f"{loss.item()}", flush=True)
     
     # Clean up after each batch to prevent memory accumulation
-    del input_ids, attention_mask, position_ids, cache_position
-    del outputs, hidden_states, logits
-    if current_batch_size > 0:
-        torch.cuda.empty_cache()
+    del input_ids, attention_mask
+    del hidden_states, logits
+    torch.cuda.empty_cache()
     
     nvtx.range_pop()  # Pop Batch range
-
-nvtx.range_pop()  # Pop Real Decode range
