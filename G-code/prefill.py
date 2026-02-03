@@ -117,28 +117,35 @@ class MLPPipelineOffloadingManager:
         self.current_buffer = None
         self.prefetch_in_progress = False
         
-    def _async_load_to_buffer(self, layer_idx, gate_buf, up_buf, down_buf):
+        # Track which buffer is being transferred to avoid overwrites
+        self.ping_event = torch.cuda.Event()
+        self.pong_event = torch.cuda.Event()
+        
+    def _async_load_to_buffer(self, layer_idx, gate_buf, up_buf, down_buf, event):
         """Async load all MLP components from CPU pinned to GPU buffer"""
         with torch.cuda.stream(self.transfer_stream):
             gate_buf.copy_(self.cpu_pinned_gate[layer_idx], non_blocking=True)
             up_buf.copy_(self.cpu_pinned_up[layer_idx], non_blocking=True)
             down_buf.copy_(self.cpu_pinned_down[layer_idx], non_blocking=True)
+            event.record(self.transfer_stream)  # Record completion
     
     def prepare_layer(self, layer_idx, prefetch_next_idx=None):
         """
         Prepare MLP for current layer and prefetch next
         
-        Pipeline:
-        1. Wait for current layer's transfer to complete
-        2. Point all MLP components to the ready buffer
-        3. Async start loading next layer to the other buffer
+        Improved pipeline:
+        1. Start async transfer immediately (non-blocking)
+        2. Only wait when we need to use the buffer
+        3. Use events to track transfer completion and avoid overwrites
         """
         layer = self.model.model.layers[layer_idx]
         
         if layer_idx == 0:
-            # First layer: load to ping buffer
-            self._async_load_to_buffer(layer_idx, self.ping_gate, self.ping_up, self.ping_down)
-            torch.cuda.current_stream().wait_stream(self.transfer_stream)
+            # First layer: async load to ping buffer
+            self._async_load_to_buffer(layer_idx, self.ping_gate, self.ping_up, self.ping_down, self.ping_event)
+            
+            # Wait for transfer to complete before using
+            self.ping_event.wait()
             
             # Point to buffers
             layer.mlp.gate_proj.weight.data = self.ping_gate
@@ -146,35 +153,46 @@ class MLPPipelineOffloadingManager:
             layer.mlp.down_proj.weight.data = self.ping_down
             self.current_buffer = 'ping'
             
-            # Prefetch layer 1 to pong
+            # Async prefetch layer 1 to pong (no wait)
             if prefetch_next_idx is not None and prefetch_next_idx < self.total_layers:
-                self._async_load_to_buffer(prefetch_next_idx, self.pong_gate, self.pong_up, self.pong_down)
+                self._async_load_to_buffer(prefetch_next_idx, self.pong_gate, self.pong_up, self.pong_down, self.pong_event)
                 self.prefetch_in_progress = True
         else:
-            # Wait for prefetch to complete
-            if self.prefetch_in_progress:
-                torch.cuda.current_stream().wait_stream(self.transfer_stream)
-            
-            # Switch buffer
+            # Switch buffer and wait for the buffer we'll use
             if self.current_buffer == 'ping':
+                # Wait for pong transfer to complete
+                if self.prefetch_in_progress:
+                    self.pong_event.wait()
+                
                 layer.mlp.gate_proj.weight.data = self.pong_gate
                 layer.mlp.up_proj.weight.data = self.pong_up
                 layer.mlp.down_proj.weight.data = self.pong_down
                 self.current_buffer = 'pong'
-                next_gate_buf, next_up_buf, next_down_buf = self.ping_gate, self.ping_up, self.ping_down
+                
+                # Async prefetch next to ping (wait for previous ping transfer first to avoid overwrite)
+                if prefetch_next_idx is not None and prefetch_next_idx < self.total_layers:
+                    self.ping_event.wait()  # Ensure previous ping transfer is done
+                    self._async_load_to_buffer(prefetch_next_idx, self.ping_gate, self.ping_up, self.ping_down, self.ping_event)
+                    self.prefetch_in_progress = True
+                else:
+                    self.prefetch_in_progress = False
             else:
+                # Wait for ping transfer to complete
+                if self.prefetch_in_progress:
+                    self.ping_event.wait()
+                
                 layer.mlp.gate_proj.weight.data = self.ping_gate
                 layer.mlp.up_proj.weight.data = self.ping_up
                 layer.mlp.down_proj.weight.data = self.ping_down
                 self.current_buffer = 'ping'
-                next_gate_buf, next_up_buf, next_down_buf = self.pong_gate, self.pong_up, self.pong_down
-            
-            # Prefetch next layer to the other buffer
-            if prefetch_next_idx is not None and prefetch_next_idx < self.total_layers:
-                self._async_load_to_buffer(prefetch_next_idx, next_gate_buf, next_up_buf, next_down_buf)
-                self.prefetch_in_progress = True
-            else:
-                self.prefetch_in_progress = False
+                
+                # Async prefetch next to pong
+                if prefetch_next_idx is not None and prefetch_next_idx < self.total_layers:
+                    self.pong_event.wait()  # Ensure previous pong transfer is done
+                    self._async_load_to_buffer(prefetch_next_idx, self.pong_gate, self.pong_up, self.pong_down, self.pong_event)
+                    self.prefetch_in_progress = True
+                else:
+                    self.prefetch_in_progress = False
 
 # Initialize MLP offloading manager (full offload for maximum batch size)
 mlp_manager = MLPPipelineOffloadingManager(model)
