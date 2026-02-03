@@ -179,6 +179,9 @@ class MLPPipelineOffloadingManager:
 # Initialize MLP offloading manager (full offload for maximum batch size)
 mlp_manager = MLPPipelineOffloadingManager(model)
 
+# Move rotary_emb to GPU to avoid CPU computation
+model.model.rotary_emb.to('cuda')
+
 # Pre-allocate reusable buffers to avoid allocation overhead
 MAX_SEQ_LEN = 2048
 position_ids_buffer = torch.arange(MAX_SEQ_LEN, dtype=torch.long, device='cuda').unsqueeze(0)
@@ -190,6 +193,7 @@ with torch.no_grad():
     dummy_pos = position_ids_buffer[:, :2]
     dummy_cache_pos = cache_position_buffer[:2]
     dummy_hidden = model.model.embed_tokens(dummy_ids)
+    dummy_position_embeddings = model.model.rotary_emb(dummy_hidden, dummy_pos)
     
     for layer_idx in range(total_layers):
         mlp_manager.prepare_layer(layer_idx, layer_idx + 1 if layer_idx + 1 < total_layers else None)
@@ -198,11 +202,11 @@ with torch.no_grad():
             attention_mask=None,
             position_ids=dummy_pos,
             cache_position=dummy_cache_pos,
-            position_embeddings=model.model.rotary_emb(dummy_hidden, dummy_pos)
+            position_embeddings=dummy_position_embeddings
         )
     dummy_hidden = model.model.norm(dummy_hidden)
     dummy_logits = model.lm_head(dummy_hidden)
-    del dummy_ids, dummy_pos, dummy_cache_pos, dummy_hidden, dummy_logits
+    del dummy_ids, dummy_pos, dummy_cache_pos, dummy_hidden, dummy_logits, dummy_position_embeddings
 
 torch.cuda.synchronize()
 
@@ -245,7 +249,11 @@ for batch_idx in range(num_batches):
         # Start with embeddings
         hidden_states = model.model.embed_tokens(input_ids)
         
-        # Layer-by-layer forward pass (same as warmup)
+        # Compute position embeddings once (only depends on position_ids, not hidden_states content)
+        # We pass hidden_states just for shape/dtype/device info
+        position_embeddings = model.model.rotary_emb(hidden_states, position_ids)
+        
+        # Layer-by-layer forward pass
         for layer_idx in range(total_layers):
             next_idx = layer_idx + 1 if layer_idx + 1 < total_layers else None
             mlp_manager.prepare_layer(layer_idx, next_idx)
@@ -254,7 +262,7 @@ for batch_idx in range(num_batches):
                 attention_mask=None,
                 position_ids=position_ids,
                 cache_position=cache_position,
-                position_embeddings=model.model.rotary_emb(hidden_states, position_ids)
+                position_embeddings=position_embeddings
             )
         
         # Final norm and lm_head
