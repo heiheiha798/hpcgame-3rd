@@ -4,30 +4,40 @@ from typing import Dict
 
 def calculate_num_jobs(task_args: Dict[str, int]) -> int:
     N = task_args['N']
-    BLOCK_SIZE = 8192
-    num_jobs = N // BLOCK_SIZE
+    num_jobs = 1
     return num_jobs
 
 
 @kdt.kernel(num_jobs_calculator=calculate_num_jobs)
 def vector_add_kernel(task_args: Dict[str, int], io_tensors: Dict[str, kdt.Tile]):
-    BLOCK_SIZE = 8192
     N = task_args['N']
-    job_id = kdt.get_job_id()
+    TILE_SIZE = 4096
 
-    start_idx = job_id * BLOCK_SIZE
-    end_idx = start_idx + BLOCK_SIZE
+    a0 = kdt.alloc_spm((TILE_SIZE,), dtype='float32')
+    b0 = kdt.alloc_spm((TILE_SIZE,), dtype='float32')
+    c0 = kdt.alloc_spm((TILE_SIZE,), dtype='float32')
+    a1 = kdt.alloc_spm((TILE_SIZE,), dtype='float32')
+    b1 = kdt.alloc_spm((TILE_SIZE,), dtype='float32')
+    c1 = kdt.alloc_spm((TILE_SIZE,), dtype='float32')
 
-    a_tile = kdt.alloc_spm((BLOCK_SIZE,), dtype='float32')
-    b_tile = kdt.alloc_spm((BLOCK_SIZE,), dtype='float32')
-    c_tile = kdt.alloc_spm((BLOCK_SIZE,), dtype='float32')
+    num_tiles = N // (2 * TILE_SIZE)
 
-    kdt.load(io_tensors['a'][start_idx:end_idx], a_tile)
-    kdt.load(io_tensors['b'][start_idx:end_idx], b_tile)
+    for i in range(num_tiles):
+        base = i * 2 * TILE_SIZE
+        idx0 = base
+        idx1 = base + TILE_SIZE
+        idx2 = base + 2 * TILE_SIZE
 
-    kdt.add(a_tile, b_tile, c_tile)
+        kdt.load(io_tensors['a'][idx0:idx1], a0)
+        kdt.load(io_tensors['b'][idx0:idx1], b0)
+        kdt.load(io_tensors['a'][idx1:idx2], a1)
+        kdt.load(io_tensors['b'][idx1:idx2], b1)
 
-    kdt.store(c_tile, io_tensors['c'][start_idx:end_idx])
+        kdt.add(a0, b0, c0)
+        kdt.add(a1, b1, c1)
+
+        kdt.store(c0, io_tensors['c'][idx0:idx1])
+        kdt.store(c1, io_tensors['c'][idx1:idx2])
 
 
 def get_kernel(task_id: int) -> kdt.KernelFunction:
