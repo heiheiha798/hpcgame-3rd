@@ -64,6 +64,8 @@ def get_kernel(task_id: int) -> kdt.KernelFunction:
         return matmul_kernel
     elif task_id == 3:
         return scaled_matmul_kernel
+    elif task_id == 4:
+        return flash_attention_kernel
     else:
         raise ValueError(f"Task {task_id} not implemented yet")
 
@@ -277,3 +279,177 @@ def scaled_matmul_kernel(task_args: Dict[str, int], io_tensors: Dict[str, kdt.Ti
     
     # 存储结果
     kdt.store(c, io_tensors['C'][m_start:m_start+TILE_M, n_start:n_start+TILE_N])
+
+# ==================== 任务4: Flash Attention ====================
+def calculate_num_jobs_task4(task_args: Dict[str, int]) -> int:
+    S_qo = task_args['S_qo']
+    TILE_Q = 128
+    num_jobs = S_qo // TILE_Q
+    return num_jobs
+
+
+@kdt.kernel(num_jobs_calculator=calculate_num_jobs_task4)
+def flash_attention_kernel(task_args: Dict[str, int], io_tensors: Dict[str, kdt.Tile]):
+    S_qo = task_args['S_qo']
+    S_kv = task_args['S_kv']
+    D = task_args['D']
+    
+    TILE_Q = 128
+    TILE_KV = 128
+    
+    job_id = kdt.get_job_id()
+    q_start = job_id * TILE_Q
+    
+    # Q缓冲区
+    q = kdt.alloc_spm((TILE_Q, D), dtype='float32')
+    
+    # KV双缓冲
+    k0 = kdt.alloc_spm((TILE_KV, D), dtype='float32')
+    k1 = kdt.alloc_spm((TILE_KV, D), dtype='float32')
+    v0 = kdt.alloc_spm((TILE_KV, D), dtype='float32')
+    v1 = kdt.alloc_spm((TILE_KV, D), dtype='float32')
+    
+    # S双缓冲 - 存储Q@K.T结果，原地做softmax
+    s0 = kdt.alloc_spm((TILE_Q, TILE_KV), dtype='float32')
+    s1 = kdt.alloc_spm((TILE_Q, TILE_KV), dtype='float32')
+    
+    # online softmax状态
+    m_prev = kdt.alloc_spm((TILE_Q, 1), dtype='float32', init_value=-1e30)
+    l_prev = kdt.alloc_spm((TILE_Q, 1), dtype='float32', init_value=0.0)
+    o_acc = kdt.alloc_spm((TILE_Q, D), dtype='float32', init_value=0.0)
+    
+    # 临时缓冲区
+    m_curr = kdt.alloc_spm((TILE_Q, 1), dtype='float32')
+    m_new = kdt.alloc_spm((TILE_Q, 1), dtype='float32')
+    l_curr = kdt.alloc_spm((TILE_Q, 1), dtype='float32')
+    l_new = kdt.alloc_spm((TILE_Q, 1), dtype='float32')
+    exp_diff = kdt.alloc_spm((TILE_Q, 1), dtype='float32')
+    pv = kdt.alloc_spm((TILE_Q, D), dtype='float32')
+    
+    E = 2.7182818284590451
+    
+    num_kv_tiles = S_kv // TILE_KV
+    
+    # 加载Q块
+    kdt.load(io_tensors['Q'][q_start:q_start+TILE_Q, :], q)
+    
+    # 预加载第一个KV块
+    kdt.load(io_tensors['K'][0:TILE_KV, :], k0)
+    kdt.load(io_tensors['V'][0:TILE_KV, :], v0)
+    
+    # Prologue: 计算第一块的 S = Q @ K.T
+    kdt.matmul(q, kdt.transpose(k0, 0, 1), s0)
+    
+    for kv_idx in range(num_kv_tiles - 1):
+        kv_next = (kv_idx + 1) * TILE_KV
+        
+        if kv_idx % 2 == 0:
+            # 加载下一个KV块
+            kdt.load(io_tensors['K'][kv_next:kv_next+TILE_KV, :], k1)
+            kdt.load(io_tensors['V'][kv_next:kv_next+TILE_KV, :], v1)
+            
+            # === 处理当前块s0的VXM操作 ===
+            kdt.reduce(s0, dim=1, op='max', out=kdt.squeeze(m_curr, 1))
+            kdt.max(m_prev, m_curr, m_new)
+            
+            m_new_bc = kdt.broadcast_to(m_new, 1, TILE_KV)
+            kdt.sub(s0, m_new_bc, s0)
+            kdt.exp(s0, s0, E)
+            
+            kdt.reduce(s0, dim=1, op='sum', out=kdt.squeeze(l_curr, 1))
+            
+            kdt.sub(m_prev, m_new, exp_diff)
+            kdt.exp(exp_diff, exp_diff, E)
+            
+            exp_diff_bc = kdt.broadcast_to(exp_diff, 1, D)
+            kdt.mul(o_acc, exp_diff_bc, o_acc)
+            
+            # === 两个matmul背靠背发射 ===
+            kdt.matmul(s0, v0, pv)                          # P @ V (MXM)
+            kdt.matmul(q, kdt.transpose(k1, 0, 1), s1)      # Q @ K.T for next (MXM)
+            
+            # 剩余VXM操作
+            kdt.add(o_acc, pv, o_acc)
+            
+            kdt.mul(l_prev, exp_diff, l_new)
+            kdt.add(l_new, l_curr, l_new)
+            
+            kdt.copy(m_new, m_prev)
+            kdt.copy(l_new, l_prev)
+        else:
+            kdt.load(io_tensors['K'][kv_next:kv_next+TILE_KV, :], k0)
+            kdt.load(io_tensors['V'][kv_next:kv_next+TILE_KV, :], v0)
+            
+            kdt.reduce(s1, dim=1, op='max', out=kdt.squeeze(m_curr, 1))
+            kdt.max(m_prev, m_curr, m_new)
+            
+            m_new_bc = kdt.broadcast_to(m_new, 1, TILE_KV)
+            kdt.sub(s1, m_new_bc, s1)
+            kdt.exp(s1, s1, E)
+            
+            kdt.reduce(s1, dim=1, op='sum', out=kdt.squeeze(l_curr, 1))
+            
+            kdt.sub(m_prev, m_new, exp_diff)
+            kdt.exp(exp_diff, exp_diff, E)
+            
+            exp_diff_bc = kdt.broadcast_to(exp_diff, 1, D)
+            kdt.mul(o_acc, exp_diff_bc, o_acc)
+            
+            kdt.matmul(s1, v1, pv)
+            kdt.matmul(q, kdt.transpose(k0, 0, 1), s0)
+            
+            kdt.add(o_acc, pv, o_acc)
+            
+            kdt.mul(l_prev, exp_diff, l_new)
+            kdt.add(l_new, l_curr, l_new)
+            
+            kdt.copy(m_new, m_prev)
+            kdt.copy(l_new, l_prev)
+    
+    # Epilogue: 处理最后一块
+    if (num_kv_tiles - 1) % 2 == 0:
+        kdt.reduce(s0, dim=1, op='max', out=kdt.squeeze(m_curr, 1))
+        kdt.max(m_prev, m_curr, m_new)
+        
+        m_new_bc = kdt.broadcast_to(m_new, 1, TILE_KV)
+        kdt.sub(s0, m_new_bc, s0)
+        kdt.exp(s0, s0, E)
+        
+        kdt.reduce(s0, dim=1, op='sum', out=kdt.squeeze(l_curr, 1))
+        
+        kdt.sub(m_prev, m_new, exp_diff)
+        kdt.exp(exp_diff, exp_diff, E)
+        
+        exp_diff_bc = kdt.broadcast_to(exp_diff, 1, D)
+        kdt.mul(o_acc, exp_diff_bc, o_acc)
+        kdt.matmul(s0, v0, pv)
+        kdt.add(o_acc, pv, o_acc)
+        
+        kdt.mul(l_prev, exp_diff, l_new)
+        kdt.add(l_new, l_curr, l_new)
+    else:
+        kdt.reduce(s1, dim=1, op='max', out=kdt.squeeze(m_curr, 1))
+        kdt.max(m_prev, m_curr, m_new)
+        
+        m_new_bc = kdt.broadcast_to(m_new, 1, TILE_KV)
+        kdt.sub(s1, m_new_bc, s1)
+        kdt.exp(s1, s1, E)
+        
+        kdt.reduce(s1, dim=1, op='sum', out=kdt.squeeze(l_curr, 1))
+        
+        kdt.sub(m_prev, m_new, exp_diff)
+        kdt.exp(exp_diff, exp_diff, E)
+        
+        exp_diff_bc = kdt.broadcast_to(exp_diff, 1, D)
+        kdt.mul(o_acc, exp_diff_bc, o_acc)
+        kdt.matmul(s1, v1, pv)
+        kdt.add(o_acc, pv, o_acc)
+        
+        kdt.mul(l_prev, exp_diff, l_new)
+        kdt.add(l_new, l_curr, l_new)
+    
+    # 最终归一化
+    l_new_bc = kdt.broadcast_to(l_new, 1, D)
+    kdt.div(o_acc, l_new_bc, o_acc)
+    
+    kdt.store(o_acc, io_tensors['O'][q_start:q_start+TILE_Q, :])
