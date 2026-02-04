@@ -309,7 +309,7 @@ def flash_attention_kernel(task_args: Dict[str, int], io_tensors: Dict[str, kdt.
     v0 = kdt.alloc_spm((TILE_KV, D), dtype='float32')
     v1 = kdt.alloc_spm((TILE_KV, D), dtype='float32')
     
-    # S双缓冲 - 存储Q@K.T结果，原地做softmax
+    # S双缓冲 (存储exp(S-m)，未归一化)
     s0 = kdt.alloc_spm((TILE_Q, TILE_KV), dtype='float32')
     s1 = kdt.alloc_spm((TILE_Q, TILE_KV), dtype='float32')
     
@@ -333,65 +333,58 @@ def flash_attention_kernel(task_args: Dict[str, int], io_tensors: Dict[str, kdt.
     # 加载Q块
     kdt.load(io_tensors['Q'][q_start:q_start+TILE_Q, :], q)
     
-    # 预加载第一个KV块
+    # 预加载前两个KV块
     kdt.load(io_tensors['K'][0:TILE_KV, :], k0)
     kdt.load(io_tensors['V'][0:TILE_KV, :], v0)
+    if num_kv_tiles > 1:
+        kdt.load(io_tensors['K'][TILE_KV:2*TILE_KV, :], k1)
+        kdt.load(io_tensors['V'][TILE_KV:2*TILE_KV, :], v1)
     
     # Prologue: 计算第一块的 S = Q @ K.T
     kdt.matmul(q, kdt.transpose(k0, 0, 1), s0)
     
     for kv_idx in range(num_kv_tiles - 1):
-        kv_next = (kv_idx + 1) * TILE_KV
+        kv_next = (kv_idx + 2) * TILE_KV
         
         if kv_idx % 2 == 0:
-            # 加载下一个KV块
-            kdt.load(io_tensors['K'][kv_next:kv_next+TILE_KV, :], k1)
-            kdt.load(io_tensors['V'][kv_next:kv_next+TILE_KV, :], v1)
-            
-            # === 处理当前块s0的VXM操作 ===
+            # VXM Part 1: 计算m_new和exp(s-m_new)
             kdt.reduce(s0, dim=1, op='max', out=kdt.squeeze(m_curr, 1))
             kdt.max(m_prev, m_curr, m_new)
-            
             m_new_bc = kdt.broadcast_to(m_new, 1, TILE_KV)
             kdt.sub(s0, m_new_bc, s0)
             kdt.exp(s0, s0, E)
             
-            kdt.reduce(s0, dim=1, op='sum', out=kdt.squeeze(l_curr, 1))
-            
+            # VXM Part 2: 更新o_acc = o_acc * exp(m_prev - m_new)
             kdt.sub(m_prev, m_new, exp_diff)
             kdt.exp(exp_diff, exp_diff, E)
-            
             exp_diff_bc = kdt.broadcast_to(exp_diff, 1, D)
             kdt.mul(o_acc, exp_diff_bc, o_acc)
             
-            # === 两个matmul背靠背发射 ===
-            kdt.matmul(s0, v0, pv)                          # P @ V (MXM)
-            kdt.matmul(q, kdt.transpose(k1, 0, 1), s1)      # Q @ K.T for next (MXM)
+            # MXM: P@V 然后 Q@K.T
+            kdt.matmul(s0, v0, pv)
+            kdt.matmul(q, kdt.transpose(k1, 0, 1), s1)
             
-            # 剩余VXM操作
+            # VXM Part 3 (与Q@K.T并行): o_acc += pv, 更新l
             kdt.add(o_acc, pv, o_acc)
-            
+            kdt.reduce(s0, dim=1, op='sum', out=kdt.squeeze(l_curr, 1))
             kdt.mul(l_prev, exp_diff, l_new)
             kdt.add(l_new, l_curr, l_new)
-            
             kdt.copy(m_new, m_prev)
             kdt.copy(l_new, l_prev)
-        else:
-            kdt.load(io_tensors['K'][kv_next:kv_next+TILE_KV, :], k0)
-            kdt.load(io_tensors['V'][kv_next:kv_next+TILE_KV, :], v0)
             
+            # 预取下下个KV块
+            if kv_next < S_kv:
+                kdt.load(io_tensors['K'][kv_next:kv_next+TILE_KV, :], k0)
+                kdt.load(io_tensors['V'][kv_next:kv_next+TILE_KV, :], v0)
+        else:
             kdt.reduce(s1, dim=1, op='max', out=kdt.squeeze(m_curr, 1))
             kdt.max(m_prev, m_curr, m_new)
-            
             m_new_bc = kdt.broadcast_to(m_new, 1, TILE_KV)
             kdt.sub(s1, m_new_bc, s1)
             kdt.exp(s1, s1, E)
             
-            kdt.reduce(s1, dim=1, op='sum', out=kdt.squeeze(l_curr, 1))
-            
             kdt.sub(m_prev, m_new, exp_diff)
             kdt.exp(exp_diff, exp_diff, E)
-            
             exp_diff_bc = kdt.broadcast_to(exp_diff, 1, D)
             kdt.mul(o_acc, exp_diff_bc, o_acc)
             
@@ -399,52 +392,51 @@ def flash_attention_kernel(task_args: Dict[str, int], io_tensors: Dict[str, kdt.
             kdt.matmul(q, kdt.transpose(k0, 0, 1), s0)
             
             kdt.add(o_acc, pv, o_acc)
-            
+            kdt.reduce(s1, dim=1, op='sum', out=kdt.squeeze(l_curr, 1))
             kdt.mul(l_prev, exp_diff, l_new)
             kdt.add(l_new, l_curr, l_new)
-            
             kdt.copy(m_new, m_prev)
             kdt.copy(l_new, l_prev)
+            
+            if kv_next < S_kv:
+                kdt.load(io_tensors['K'][kv_next:kv_next+TILE_KV, :], k1)
+                kdt.load(io_tensors['V'][kv_next:kv_next+TILE_KV, :], v1)
     
-    # Epilogue: 处理最后一块
+    # Epilogue
     if (num_kv_tiles - 1) % 2 == 0:
         kdt.reduce(s0, dim=1, op='max', out=kdt.squeeze(m_curr, 1))
         kdt.max(m_prev, m_curr, m_new)
-        
         m_new_bc = kdt.broadcast_to(m_new, 1, TILE_KV)
         kdt.sub(s0, m_new_bc, s0)
         kdt.exp(s0, s0, E)
         
-        kdt.reduce(s0, dim=1, op='sum', out=kdt.squeeze(l_curr, 1))
-        
         kdt.sub(m_prev, m_new, exp_diff)
         kdt.exp(exp_diff, exp_diff, E)
-        
         exp_diff_bc = kdt.broadcast_to(exp_diff, 1, D)
         kdt.mul(o_acc, exp_diff_bc, o_acc)
+        
         kdt.matmul(s0, v0, pv)
         kdt.add(o_acc, pv, o_acc)
         
+        kdt.reduce(s0, dim=1, op='sum', out=kdt.squeeze(l_curr, 1))
         kdt.mul(l_prev, exp_diff, l_new)
         kdt.add(l_new, l_curr, l_new)
     else:
         kdt.reduce(s1, dim=1, op='max', out=kdt.squeeze(m_curr, 1))
         kdt.max(m_prev, m_curr, m_new)
-        
         m_new_bc = kdt.broadcast_to(m_new, 1, TILE_KV)
         kdt.sub(s1, m_new_bc, s1)
         kdt.exp(s1, s1, E)
         
-        kdt.reduce(s1, dim=1, op='sum', out=kdt.squeeze(l_curr, 1))
-        
         kdt.sub(m_prev, m_new, exp_diff)
         kdt.exp(exp_diff, exp_diff, E)
-        
         exp_diff_bc = kdt.broadcast_to(exp_diff, 1, D)
         kdt.mul(o_acc, exp_diff_bc, o_acc)
+        
         kdt.matmul(s1, v1, pv)
         kdt.add(o_acc, pv, o_acc)
         
+        kdt.reduce(s1, dim=1, op='sum', out=kdt.squeeze(l_curr, 1))
         kdt.mul(l_prev, exp_diff, l_new)
         kdt.add(l_new, l_curr, l_new)
     
