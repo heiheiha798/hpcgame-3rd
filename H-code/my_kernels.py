@@ -62,6 +62,8 @@ def get_kernel(task_id: int) -> kdt.KernelFunction:
         return vector_add_kernel
     elif task_id == 2:
         return matmul_kernel
+    elif task_id == 3:
+        return scaled_matmul_kernel
     else:
         raise ValueError(f"Task {task_id} not implemented yet")
 
@@ -130,6 +132,148 @@ def matmul_kernel(task_args: Dict[str, int], io_tensors: Dict[str, kdt.Tile]):
         kdt.matmul(a0, b0, c, accumulate=True)
     else:
         kdt.matmul(a1, b1, c, accumulate=True)
+    
+    # 存储结果
+    kdt.store(c, io_tensors['C'][m_start:m_start+TILE_M, n_start:n_start+TILE_N])
+
+
+# ==================== 任务3: 带细粒度缩放的矩阵乘法 ====================
+def calculate_num_jobs_task3(task_args: Dict[str, int]) -> int:
+    M = task_args['M']
+    N = task_args['N']
+    TILE_M = 128
+    TILE_N = 128
+    num_jobs = (M // TILE_M) * (N // TILE_N)
+    return num_jobs
+
+
+@kdt.kernel(num_jobs_calculator=calculate_num_jobs_task3)
+def scaled_matmul_kernel(task_args: Dict[str, int], io_tensors: Dict[str, kdt.Tile]):
+    M = task_args['M']
+    N = task_args['N']
+    K = task_args['K']
+    
+    TILE_M = 128
+    TILE_N = 128
+    TILE_K = 128  # 更大的K tile减少迭代次数
+    
+    job_id = kdt.get_job_id()
+    num_n_tiles = N // TILE_N
+    tile_m_idx = job_id // num_n_tiles
+    tile_n_idx = job_id % num_n_tiles
+    
+    m_start = tile_m_idx * TILE_M
+    n_start = tile_n_idx * TILE_N
+    
+    # 分配SPM缓冲区 - 双缓冲
+    ab0 = kdt.alloc_spm((TILE_M, TILE_K), dtype='float32')
+    bb0 = kdt.alloc_spm((TILE_K, TILE_N), dtype='float32')
+    ab1 = kdt.alloc_spm((TILE_M, TILE_K), dtype='float32')
+    bb1 = kdt.alloc_spm((TILE_K, TILE_N), dtype='float32')
+    
+    # scale缓冲区 - 每个K tile有2个scale
+    as0 = kdt.alloc_spm((TILE_M, 2), dtype='float32')
+    bs0 = kdt.alloc_spm((2, TILE_N), dtype='float32')
+    as1 = kdt.alloc_spm((TILE_M, 2), dtype='float32')
+    bs1 = kdt.alloc_spm((2, TILE_N), dtype='float32')
+    
+    # 临时缓冲区 - 处理半个K tile (64)
+    a_scaled = kdt.alloc_spm((TILE_M, 64), dtype='float32')
+    b_scaled = kdt.alloc_spm((64, TILE_N), dtype='float32')
+    
+    c = kdt.alloc_spm((TILE_M, TILE_N), dtype='float32', init_value=0.0)
+    
+    num_k_tiles = K // TILE_K
+    
+    # 预加载第一块
+    kdt.load(io_tensors['Ab'][m_start:m_start+TILE_M, 0:TILE_K], ab0)
+    kdt.load(io_tensors['Bb'][0:TILE_K, n_start:n_start+TILE_N], bb0)
+    kdt.load(io_tensors['As'][m_start:m_start+TILE_M, 0:2], as0)
+    kdt.load(io_tensors['Bs'][0:2, n_start:n_start+TILE_N], bs0)
+    
+    for k_idx in range(num_k_tiles - 1):
+        k_next = (k_idx + 1) * TILE_K
+        k_scale_next = (k_idx + 1) * 2
+        
+        if k_idx % 2 == 0:
+            # 加载下一块
+            kdt.load(io_tensors['Ab'][m_start:m_start+TILE_M, k_next:k_next+TILE_K], ab1)
+            kdt.load(io_tensors['Bb'][k_next:k_next+TILE_K, n_start:n_start+TILE_N], bb1)
+            kdt.load(io_tensors['As'][m_start:m_start+TILE_M, k_scale_next:k_scale_next+2], as1)
+            kdt.load(io_tensors['Bs'][k_scale_next:k_scale_next+2, n_start:n_start+TILE_N], bs1)
+            
+            # 处理第一个scale组 (0-63)
+            as0_0 = as0[:, 0:1]
+            bs0_0 = bs0[0:1, :]
+            as0_0_bc = kdt.broadcast_to(as0_0, 1, 64)
+            bs0_0_bc = kdt.broadcast_to(bs0_0, 0, 64)
+            kdt.mul(ab0[:, 0:64], as0_0_bc, a_scaled)
+            kdt.mul(bb0[0:64, :], bs0_0_bc, b_scaled)
+            kdt.matmul(a_scaled, b_scaled, c, accumulate=True)
+            
+            # 处理第二个scale组 (64-127)
+            as0_1 = as0[:, 1:2]
+            bs0_1 = bs0[1:2, :]
+            as0_1_bc = kdt.broadcast_to(as0_1, 1, 64)
+            bs0_1_bc = kdt.broadcast_to(bs0_1, 0, 64)
+            kdt.mul(ab0[:, 64:128], as0_1_bc, a_scaled)
+            kdt.mul(bb0[64:128, :], bs0_1_bc, b_scaled)
+            kdt.matmul(a_scaled, b_scaled, c, accumulate=True)
+        else:
+            kdt.load(io_tensors['Ab'][m_start:m_start+TILE_M, k_next:k_next+TILE_K], ab0)
+            kdt.load(io_tensors['Bb'][k_next:k_next+TILE_K, n_start:n_start+TILE_N], bb0)
+            kdt.load(io_tensors['As'][m_start:m_start+TILE_M, k_scale_next:k_scale_next+2], as0)
+            kdt.load(io_tensors['Bs'][k_scale_next:k_scale_next+2, n_start:n_start+TILE_N], bs0)
+            
+            as1_0 = as1[:, 0:1]
+            bs1_0 = bs1[0:1, :]
+            as1_0_bc = kdt.broadcast_to(as1_0, 1, 64)
+            bs1_0_bc = kdt.broadcast_to(bs1_0, 0, 64)
+            kdt.mul(ab1[:, 0:64], as1_0_bc, a_scaled)
+            kdt.mul(bb1[0:64, :], bs1_0_bc, b_scaled)
+            kdt.matmul(a_scaled, b_scaled, c, accumulate=True)
+            
+            as1_1 = as1[:, 1:2]
+            bs1_1 = bs1[1:2, :]
+            as1_1_bc = kdt.broadcast_to(as1_1, 1, 64)
+            bs1_1_bc = kdt.broadcast_to(bs1_1, 0, 64)
+            kdt.mul(ab1[:, 64:128], as1_1_bc, a_scaled)
+            kdt.mul(bb1[64:128, :], bs1_1_bc, b_scaled)
+            kdt.matmul(a_scaled, b_scaled, c, accumulate=True)
+    
+    # 最后一块
+    if (num_k_tiles - 1) % 2 == 0:
+        as0_0 = as0[:, 0:1]
+        bs0_0 = bs0[0:1, :]
+        as0_0_bc = kdt.broadcast_to(as0_0, 1, 64)
+        bs0_0_bc = kdt.broadcast_to(bs0_0, 0, 64)
+        kdt.mul(ab0[:, 0:64], as0_0_bc, a_scaled)
+        kdt.mul(bb0[0:64, :], bs0_0_bc, b_scaled)
+        kdt.matmul(a_scaled, b_scaled, c, accumulate=True)
+        
+        as0_1 = as0[:, 1:2]
+        bs0_1 = bs0[1:2, :]
+        as0_1_bc = kdt.broadcast_to(as0_1, 1, 64)
+        bs0_1_bc = kdt.broadcast_to(bs0_1, 0, 64)
+        kdt.mul(ab0[:, 64:128], as0_1_bc, a_scaled)
+        kdt.mul(bb0[64:128, :], bs0_1_bc, b_scaled)
+        kdt.matmul(a_scaled, b_scaled, c, accumulate=True)
+    else:
+        as1_0 = as1[:, 0:1]
+        bs1_0 = bs1[0:1, :]
+        as1_0_bc = kdt.broadcast_to(as1_0, 1, 64)
+        bs1_0_bc = kdt.broadcast_to(bs1_0, 0, 64)
+        kdt.mul(ab1[:, 0:64], as1_0_bc, a_scaled)
+        kdt.mul(bb1[0:64, :], bs1_0_bc, b_scaled)
+        kdt.matmul(a_scaled, b_scaled, c, accumulate=True)
+        
+        as1_1 = as1[:, 1:2]
+        bs1_1 = bs1[1:2, :]
+        as1_1_bc = kdt.broadcast_to(as1_1, 1, 64)
+        bs1_1_bc = kdt.broadcast_to(bs1_1, 0, 64)
+        kdt.mul(ab1[:, 64:128], as1_1_bc, a_scaled)
+        kdt.mul(bb1[64:128, :], bs1_1_bc, b_scaled)
+        kdt.matmul(a_scaled, b_scaled, c, accumulate=True)
     
     # 存储结果
     kdt.store(c, io_tensors['C'][m_start:m_start+TILE_M, n_start:n_start+TILE_N])
