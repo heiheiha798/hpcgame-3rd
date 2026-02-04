@@ -60,5 +60,76 @@ def vector_add_kernel(task_args: Dict[str, int], io_tensors: Dict[str, kdt.Tile]
 def get_kernel(task_id: int) -> kdt.KernelFunction:
     if task_id == 1:
         return vector_add_kernel
+    elif task_id == 2:
+        return matmul_kernel
     else:
         raise ValueError(f"Task {task_id} not implemented yet")
+
+
+# ==================== 任务2: 矩阵乘法 ====================
+def calculate_num_jobs_task2(task_args: Dict[str, int]) -> int:
+    M = task_args['M']
+    N = task_args['N']
+    # 将输出矩阵C分成块，每个job负责一块
+    TILE_M = 128
+    TILE_N = 128
+    num_jobs = (M // TILE_M) * (N // TILE_N)
+    return num_jobs
+
+
+@kdt.kernel(num_jobs_calculator=calculate_num_jobs_task2)
+def matmul_kernel(task_args: Dict[str, int], io_tensors: Dict[str, kdt.Tile]):
+    M = task_args['M']
+    N = task_args['N']
+    K = task_args['K']
+    
+    TILE_M = 128
+    TILE_N = 128
+    TILE_K = 128  # 沿K维度分块，适配384KB SPM
+    
+    job_id = kdt.get_job_id()
+    num_n_tiles = N // TILE_N
+    tile_m_idx = job_id // num_n_tiles
+    tile_n_idx = job_id % num_n_tiles
+    
+    m_start = tile_m_idx * TILE_M
+    n_start = tile_n_idx * TILE_N
+    
+    # 分配SPM缓冲区 - 双缓冲隐藏延迟
+    a0 = kdt.alloc_spm((TILE_M, TILE_K), dtype='float32')
+    b0 = kdt.alloc_spm((TILE_K, TILE_N), dtype='float32')
+    a1 = kdt.alloc_spm((TILE_M, TILE_K), dtype='float32')
+    b1 = kdt.alloc_spm((TILE_K, TILE_N), dtype='float32')
+    c = kdt.alloc_spm((TILE_M, TILE_N), dtype='float32', init_value=0.0)
+    
+    num_k_tiles = K // TILE_K
+    
+    # 预加载第一块
+    kdt.load(io_tensors['A'][m_start:m_start+TILE_M, 0:TILE_K], a0)
+    kdt.load(io_tensors['B'][0:TILE_K, n_start:n_start+TILE_N], b0)
+    
+    for k_idx in range(num_k_tiles - 1):
+        k_start = k_idx * TILE_K
+        k_next = (k_idx + 1) * TILE_K
+        
+        if k_idx % 2 == 0:
+            # 加载下一块到缓冲区1
+            kdt.load(io_tensors['A'][m_start:m_start+TILE_M, k_next:k_next+TILE_K], a1)
+            kdt.load(io_tensors['B'][k_next:k_next+TILE_K, n_start:n_start+TILE_N], b1)
+            # 计算当前块
+            kdt.matmul(a0, b0, c, accumulate=True)
+        else:
+            # 加载下一块到缓冲区0
+            kdt.load(io_tensors['A'][m_start:m_start+TILE_M, k_next:k_next+TILE_K], a0)
+            kdt.load(io_tensors['B'][k_next:k_next+TILE_K, n_start:n_start+TILE_N], b0)
+            # 计算当前块
+            kdt.matmul(a1, b1, c, accumulate=True)
+    
+    # 最后一块
+    if (num_k_tiles - 1) % 2 == 0:
+        kdt.matmul(a0, b0, c, accumulate=True)
+    else:
+        kdt.matmul(a1, b1, c, accumulate=True)
+    
+    # 存储结果
+    kdt.store(c, io_tensors['C'][m_start:m_start+TILE_M, n_start:n_start+TILE_N])
