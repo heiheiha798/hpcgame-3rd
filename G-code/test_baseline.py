@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-"""Test script to compare baseline.py outputs"""
+"""Test script to compare baseline.py and prefill.py outputs on 100 prompts"""
 import subprocess
 import sys
 import json
@@ -21,8 +21,8 @@ def main():
     print("Loading dataset...")
     dataset = load_dataset(DATASET_PATH)["train"]
 
-    # Use same 5 prompts for testing
-    N = 5
+    # Use 100 prompts like interact.py
+    N = 100
     text_input = []
     while True:
         messages = random.choice(dataset)["messages"]
@@ -81,11 +81,10 @@ def main():
             print("stderr:", proc.stderr.read())
             break
         line = line.rstrip()
-        print(f"Output {i}: {line}")
-        baseline_outputs.append(line)
+        baseline_outputs.append(float(line))
 
     print(f"\nReceived {len(baseline_outputs)} outputs")
-    print(f"total time: {time.time() - start}")
+    print(f"baseline total time: {time.time() - start:.2f}s")
 
     # Clean up
     proc.terminate()
@@ -136,11 +135,10 @@ def main():
             print("stderr:", proc2.stderr.read())
             break
         line = line.rstrip()
-        print(f"Output {i}: {line}")
-        prefill_outputs.append(line)
+        prefill_outputs.append(float(line))
 
     print(f"\nReceived {len(prefill_outputs)} outputs")
-    print(f"total time: {time.time() - start}")
+    print(f"prefill total time: {time.time() - start:.2f}s")
 
     # Clean up
     proc2.terminate()
@@ -151,19 +149,41 @@ def main():
 
     # Comparison
     print("\n" + "=" * 60)
-    print("COMPARISON")
+    print("COMPARISON (100 prompts)")
     print("=" * 60)
+    
+    max_abs_diff = 0
+    max_rel_error = 0
+    errors_over_threshold = []
+    
     for i, (baseline_val, prefill_val) in enumerate(zip(baseline_outputs, prefill_outputs)):
-        baseline_float = float(baseline_val)
-        prefill_float = float(prefill_val)
-        diff = abs(baseline_float - prefill_float)
-        rel_error = diff / baseline_float if baseline_float != 0 else float('inf')
-        print(f"Prompt {i+1}:")
-        print(f"  baseline: {baseline_float}")
-        print(f"  prefill:  {prefill_float}")
-        print(f"  diff:     {diff:.6f}")
-        print(f"  rel_error: {rel_error:.6f}")
-        print()
+        abs_diff = abs(baseline_val - prefill_val)
+        rel_error = abs_diff / abs(baseline_val) if abs(baseline_val) > 1e-3 else abs_diff
+        
+        max_abs_diff = max(max_abs_diff, abs_diff)
+        max_rel_error = max(max_rel_error, rel_error)
+        
+        # Check if exceeds threshold
+        if abs(baseline_val) > 1e-3:
+            if rel_error > 0.05:
+                errors_over_threshold.append((i, baseline_val, prefill_val, abs_diff, rel_error))
+        else:
+            if abs_diff > 0.01:
+                errors_over_threshold.append((i, baseline_val, prefill_val, abs_diff, rel_error))
+    
+    print(f"Max absolute difference: {max_abs_diff:.6f}")
+    print(f"Max relative error: {max_rel_error:.4%}")
+    print(f"Errors exceeding threshold: {len(errors_over_threshold)}")
+    
+    if errors_over_threshold:
+        print("\nPrompts exceeding error threshold:")
+        for i, baseline_val, prefill_val, abs_diff, rel_error in errors_over_threshold[:10]:  # Show first 10
+            print(f"  Prompt {i}: baseline={baseline_val:.6f}, prefill={prefill_val:.6f}, diff={abs_diff:.6f}, rel={rel_error:.4%}")
+    
+    if len(errors_over_threshold) == 0:
+        print("\n✓ All losses within acceptable tolerance!")
+    else:
+        print(f"\n✗ {len(errors_over_threshold)} losses exceed tolerance")
 
     return baseline_outputs, prefill_outputs
 

@@ -9,17 +9,18 @@ from torch.cuda import nvtx
 
 parser = argparse.ArgumentParser(description='MLP Pipeline Offloading Prefiller with Batch Support')
 parser.add_argument('--model', help='Model Path', required=True)
-parser.add_argument('--batch_size', type=int, default=32, help='Batch size for processing (max ~44 with full offload)')
+parser.add_argument('--batch_size', type=int, default=100, help='Batch size for processing')
 args = parser.parse_args()
 
 tokenizer = AutoTokenizer.from_pretrained(args.model)
 
-# Load model to CPU first
+# Load model to CPU first with flash attention 2
 model = Qwen3ForCausalLM.from_pretrained(
     args.model,
     use_cache=False,
-    dtype=torch.bfloat16,
+    torch_dtype=torch.bfloat16,
     low_cpu_mem_usage=True,
+    attn_implementation='flash_attention_2',
 ).eval()
 
 total_layers = len(model.model.layers)
@@ -205,11 +206,13 @@ MAX_SEQ_LEN = 2048
 position_ids_buffer = torch.arange(MAX_SEQ_LEN, dtype=torch.long, device='cuda').unsqueeze(0)
 cache_position_buffer = torch.arange(MAX_SEQ_LEN, device='cuda')
 
-# Warmup: Run one dummy forward to let CUDA allocator finish initial allocations
+# Warmup: Run forward to warm up CUDA allocations
 with torch.no_grad():
-    dummy_ids = torch.tensor([[1, 2]], device='cuda')
-    dummy_pos = position_ids_buffer[:, :2]
-    dummy_cache_pos = cache_position_buffer[:2]
+    warmup_batch = 50
+    warmup_seq = 512
+    dummy_ids = torch.randint(0, 1000, (warmup_batch, warmup_seq), device='cuda')
+    dummy_pos = position_ids_buffer[:, :warmup_seq].expand(warmup_batch, -1)
+    dummy_cache_pos = cache_position_buffer[:warmup_seq]
     dummy_hidden = model.model.embed_tokens(dummy_ids)
     dummy_position_embeddings = model.model.rotary_emb(dummy_hidden, dummy_pos)
     
@@ -223,8 +226,9 @@ with torch.no_grad():
             position_embeddings=dummy_position_embeddings
         )
     dummy_hidden = model.model.norm(dummy_hidden)
-    dummy_logits = model.lm_head(dummy_hidden)
+    dummy_logits = model.lm_head(dummy_hidden[:10])
     del dummy_ids, dummy_pos, dummy_cache_pos, dummy_hidden, dummy_logits, dummy_position_embeddings
+    torch.cuda.empty_cache()
 
 torch.cuda.synchronize()
 
@@ -232,91 +236,64 @@ print('ready', flush=True)
 
 text = json.loads(input())
 
-# Batch processing
-BATCH_SIZE = args.batch_size
-num_texts = len(text)
-num_batches = (num_texts + BATCH_SIZE - 1) // BATCH_SIZE
-
-for batch_idx in range(num_batches):
-    nvtx.range_push(f"Batch {batch_idx}")
-    
-    # Get batch texts
-    start_idx = batch_idx * BATCH_SIZE
-    end_idx = min(start_idx + BATCH_SIZE, num_texts)
-    batch_texts = text[start_idx:end_idx]
-    current_batch_size = len(batch_texts)
-    
-    # Tokenize batch with padding
-    input_dict = tokenizer(
-        batch_texts,
-        return_tensors="pt",
-        padding=True,
-        truncation=True,
-        max_length=MAX_SEQ_LEN
-    )
+# 预先tokenize所有文本并存储
+tokenized_inputs = []
+for t in text:
+    input_dict = tokenizer(t, return_tensors="pt")
     input_ids = input_dict["input_ids"].cuda()
-    attention_mask = input_dict["attention_mask"].cuda()
+    seq_length = input_ids.shape[1]
     
-    with torch.no_grad():
-        batch_size, seq_length = input_ids.shape
+    # 预计算embedding和position embeddings
+    position_ids = position_ids_buffer[:, :seq_length]
+    hidden = model.model.embed_tokens(input_ids)
+    pos_emb = model.model.rotary_emb(hidden, position_ids)
+    
+    tokenized_inputs.append({
+        'input_ids': input_ids,
+        'seq_length': seq_length,
+        'hidden_states': hidden,
+        'position_ids': position_ids,
+        'position_embeddings': pos_emb,
+        'cache_position': cache_position_buffer[:seq_length]
+    })
+
+# 分层处理：每层处理所有样本
+# 这样每层只需要load一次MLP weights
+with torch.no_grad():
+    for layer_idx in range(total_layers):
+        nvtx.range_push(f"Layer {layer_idx}")
         
-        # Prepare position IDs and cache position
-        position_ids = position_ids_buffer[:, :seq_length].expand(batch_size, -1)
-        cache_position = cache_position_buffer[:seq_length]
+        # 准备当前层的MLP weights
+        next_idx = layer_idx + 1 if layer_idx + 1 < total_layers else None
+        mlp_manager.prepare_layer(layer_idx, next_idx)
         
-        # Start with embeddings
-        hidden_states = model.model.embed_tokens(input_ids)
-        
-        # Compute position embeddings once (only depends on position_ids, not hidden_states content)
-        # We pass hidden_states just for shape/dtype/device info
-        position_embeddings = model.model.rotary_emb(hidden_states, position_ids)
-        
-        # Layer-by-layer forward pass
-        for layer_idx in range(total_layers):
-            next_idx = layer_idx + 1 if layer_idx + 1 < total_layers else None
-            mlp_manager.prepare_layer(layer_idx, next_idx)
-            hidden_states = model.model.layers[layer_idx](
-                hidden_states,
+        # 处理所有样本的当前层
+        for tok_input in tokenized_inputs:
+            hidden = tok_input['hidden_states']
+            hidden = model.model.layers[layer_idx](
+                hidden,
                 attention_mask=None,
-                position_ids=position_ids,
-                cache_position=cache_position,
-                position_embeddings=position_embeddings
+                position_ids=tok_input['position_ids'],
+                cache_position=tok_input['cache_position'],
+                position_embeddings=tok_input['position_embeddings']
             )
+            tok_input['hidden_states'] = hidden
         
-        # Final norm and lm_head
-        hidden_states = model.model.norm(hidden_states)
-        logits = model.lm_head(hidden_states)
-        
-        # Calculate loss for each sample in batch
-        # First shift logits and labels for next-token prediction
-        shift_logits = logits[..., :-1, :].contiguous()
-        shift_labels = input_ids[..., 1:].contiguous()
-        
-        for i in range(current_batch_size):
-            # Get valid tokens (non-padding)
-            valid_length = int(attention_mask[i].sum().item())
-            
-            # Need at least 2 tokens to compute loss (input -> predict next)
-            if valid_length < 2:
-                print("nan", flush=True)
-                continue
-            
-            # Extract shifted logits and labels for valid tokens only
-            sample_shift_logits = shift_logits[i, :valid_length-1, :].contiguous()
-            sample_shift_labels = shift_labels[i, :valid_length-1].contiguous()
-            
-            # Calculate loss with float32 for better precision
-            loss = torch.nn.functional.cross_entropy(
-                sample_shift_logits.view(-1, sample_shift_logits.size(-1)).float(),
-                sample_shift_labels.view(-1),
-                reduction='mean'
-            )
-            
-            print(f"{loss.item()}", flush=True)
+        nvtx.range_pop()
     
-    # Clean up after each batch to prevent memory accumulation
-    del input_ids, attention_mask
-    del hidden_states, logits
-    torch.cuda.empty_cache()
-    
-    nvtx.range_pop()  # Pop Batch range
+    # 最终norm和loss计算
+    for i, tok_input in enumerate(tokenized_inputs):
+        hidden = model.model.norm(tok_input['hidden_states'])
+        logits = model.lm_head(hidden)
+        
+        shift_logits = logits[0, :-1, :].contiguous()
+        shift_labels = tok_input['input_ids'][0, 1:].contiguous()
+        
+        loss = torch.nn.functional.cross_entropy(
+            shift_logits.float(),
+            shift_labels,
+            reduction='mean'
+        )
+        
+        print(f"{loss.item()}", flush=True)
+        del hidden, logits
