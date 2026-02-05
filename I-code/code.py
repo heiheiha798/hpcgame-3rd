@@ -223,6 +223,17 @@ __attribute__((hot)) void cal_impl(double* __restrict__ q,double* __restrict__ q
     _f.argtypes=[ctypes.c_void_p]*3
     _f.restype=None
     
+    # 缓存 - 只缓存固定的 qddot（k1）
+    _k1_id = [0]
+    _k1_ptr = [0]
+    
     def cal(q,qdot,qddot):
-        _f(q.ctypes.data,qdot.ctypes.data,qddot.ctypes.data)
+        qp = q.ctypes.data
+        qdp = qdot.ctypes.data
+        # qddot (k1) 通常是固定的
+        kid = id(qddot)
+        if _k1_id[0] != kid:
+            _k1_id[0] = kid
+            _k1_ptr[0] = qddot.ctypes.data
+        _f(qp, qdp, _k1_ptr[0])
     return cal
