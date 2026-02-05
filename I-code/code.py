@@ -30,6 +30,7 @@ def gc(L, n):
             if isinstance(a,C)and a.v==0:return b
             if isinstance(b,C)and b.v==0:return a
             if isinstance(a,C)and isinstance(b,C):return C(a.v+b.v)
+            if isinstance(b,N):return U(a,b.a).S()  # a + (-b) => a - b
             return A(a,b)
         def c(s): return f"({s.a.c()}+{s.b.c()})"
     class U(E):
@@ -39,7 +40,9 @@ def gc(L, n):
         def S(s):
             a,b=s.a.S(),s.b.S()
             if isinstance(b,C)and b.v==0:return a
+            if isinstance(a,C)and a.v==0:return N(b).S()
             if isinstance(a,C)and isinstance(b,C):return C(a.v-b.v)
+            if isinstance(b,N):return A(a,b.a).S()  # a - (-b) => a + b
             return U(a,b)
         def c(s): return f"({s.a.c()}-{s.b.c()})"
     class M(E):
@@ -52,7 +55,12 @@ def gc(L, n):
             if isinstance(b,C)and b.v==0:return C(0)
             if isinstance(a,C)and a.v==1:return b
             if isinstance(b,C)and b.v==1:return a
+            if isinstance(a,C)and a.v==-1:return N(b).S()
+            if isinstance(b,C)and b.v==-1:return N(a).S()
             if isinstance(a,C)and isinstance(b,C):return C(a.v*b.v)
+            if isinstance(a,N)and isinstance(b,N):return M(a.a,b.a).S()  # (-a)*(-b) => a*b
+            if isinstance(a,N):return N(M(a.a,b)).S()  # (-a)*b => -(a*b)
+            if isinstance(b,N):return N(M(a,b.a)).S()  # a*(-b) => -(a*b)
             return M(a,b)
         def c(s): return f"({s.a.c()}*{s.b.c()})"
     class N(E):
@@ -185,37 +193,37 @@ __attribute__((hot)) void cal_impl(double* __restrict__ q,double* __restrict__ q
                 terms.append(f"({rep_local(e)})*qd{j}")
         code += f"y[{i}]={'-'.join(terms)};\n"
     
-    # 内联求解器
+    # 内联求解器 - 优化版本
     code+="""
-    // Gaussian elimination with partial pivoting
+    // Gaussian elimination with partial pivoting - optimized
     for(int k=0;k<N;k++){
         int m=k;
-        {double v=MM[k*N+k],av=v<0?-v:v;
-        for(int i=k+1;i<N;i++){double t=MM[i*N+k],at=t<0?-t:t;if(at>av){av=at;m=i;}}}
+        double mv=fabs(MM[k*N+k]);
+        for(int i=k+1;i<N;i++){double v=fabs(MM[i*N+k]);if(v>mv){mv=v;m=i;}}
         if(m!=k){
             double*pk=MM+k*N,*pm=MM+m*N;
             for(int j=k;j<N;j++){double t=pk[j];pk[j]=pm[j];pm[j]=t;}
             double t=y[k];y[k]=y[m];y[m]=t;
         }
-        double inv=1.0/MM[k*N+k];
+        double pivot=MM[k*N+k];
         for(int i=k+1;i<N;i++){
-            double f=MM[i*N+k]*inv;
-            double*Ai=MM+i*N,*Ak=MM+k*N;
-            for(int j=k+1;j<N;j++)Ai[j]-=f*Ak[j];
+            double f=MM[i*N+k]/pivot;
+            MM[i*N+k]=0;
+            for(int j=k+1;j<N;j++)MM[i*N+j]-=f*MM[k*N+j];
             y[i]-=f*y[k];
         }
     }
     for(int i=N-1;i>=0;i--){
-        double s=y[i],*Ai=MM+i*N;
-        for(int j=i+1;j<N;j++)s-=Ai[j]*qddot[j];
-        qddot[i]=s/Ai[i];
+        double s=y[i];
+        for(int j=i+1;j<N;j++)s-=MM[i*N+j]*qddot[j];
+        qddot[i]=s/MM[i*N+i];
     }
 }"""
     
     td=tempfile.mkdtemp()
     cf,sf=os.path.join(td,"c.c"),os.path.join(td,"c.so")
     with open(cf,"w")as f:f.write(code)
-    r=subprocess.run(["gcc","-O3","-ffast-math","-march=native","-funroll-all-loops","-ftree-vectorize","-fno-plt","-flto","-shared","-fPIC",cf,"-o",sf,"-lm"],capture_output=True)
+    r=subprocess.run(["gcc","-Ofast","-march=native","-funroll-loops","-ftree-vectorize","-fno-plt","-flto","-shared","-fPIC",cf,"-o",sf,"-lm"],capture_output=True)
     if r.returncode!=0:raise RuntimeError(r.stderr.decode())
     
     lib=ctypes.CDLL(sf)
@@ -223,17 +231,20 @@ __attribute__((hot)) void cal_impl(double* __restrict__ q,double* __restrict__ q
     _f.argtypes=[ctypes.c_void_p]*3
     _f.restype=None
     
-    # 缓存 - 只缓存固定的 qddot（k1）
-    _k1_id = [0]
-    _k1_ptr = [0]
+    # 直接缓存 - 最后一组调用的数组通常是同一组
+    _last_q = _last_qd = _last_qdd = None
+    _ptr_q = _ptr_qd = _ptr_qdd = 0
     
     def cal(q,qdot,qddot):
-        qp = q.ctypes.data
-        qdp = qdot.ctypes.data
-        # qddot (k1) 通常是固定的
-        kid = id(qddot)
-        if _k1_id[0] != kid:
-            _k1_id[0] = kid
-            _k1_ptr[0] = qddot.ctypes.data
-        _f(qp, qdp, _k1_ptr[0])
+        nonlocal _last_q, _last_qd, _last_qdd, _ptr_q, _ptr_qd, _ptr_qdd
+        if q is not _last_q:
+            _last_q = q
+            _ptr_q = q.ctypes.data
+        if qdot is not _last_qd:
+            _last_qd = qdot
+            _ptr_qd = qdot.ctypes.data
+        if qddot is not _last_qdd:
+            _last_qdd = qddot
+            _ptr_qdd = qddot.ctypes.data
+        _f(_ptr_q, _ptr_qd, _ptr_qdd)
     return cal
