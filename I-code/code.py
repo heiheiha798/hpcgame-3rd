@@ -1,136 +1,228 @@
+import numpy as np
 import os
-import sys
+import subprocess
+import ctypes
+import tempfile
+import math
 
 def gc(L, n):
-    """SymPy + Numba JIT 优化版本 - 自动安装依赖"""
-    # 安装 pip（如果没有）
-    try:
-        import pip
-    except ImportError:
-        os.system('dnf install -y python3-pip > /dev/null 2>&1')
+    """代码生成版本 - 极致优化"""
     
-    # 安装必要的依赖
-    try:
-        import numpy as np
-    except ImportError:
-        os.system('dnf install -y python3-numpy > /dev/null 2>&1')
-        import numpy as np
+    class E: __slots__ = ()
+    class C(E):
+        __slots__ = ('v',)
+        def __init__(s,v): s.v=float(v)
+        def d(s,x): return C(0)
+        def S(s): return s
+        def c(s): return f"{int(s.v)}.0" if s.v==int(s.v) else str(s.v)
+    class V(E):
+        __slots__ = ('n',)
+        def __init__(s,n): s.n=n
+        def d(s,x): return C(1) if x==s.n else C(0)
+        def S(s): return s
+        def c(s): return s.n
+    class A(E):
+        __slots__ = ('a','b')
+        def __init__(s,a,b): s.a,s.b=(a if isinstance(a,E)else C(a)),(b if isinstance(b,E)else C(b))
+        def d(s,x): return A(s.a.d(x),s.b.d(x))
+        def S(s):
+            a,b=s.a.S(),s.b.S()
+            if isinstance(a,C)and a.v==0:return b
+            if isinstance(b,C)and b.v==0:return a
+            if isinstance(a,C)and isinstance(b,C):return C(a.v+b.v)
+            return A(a,b)
+        def c(s): return f"({s.a.c()}+{s.b.c()})"
+    class U(E):
+        __slots__ = ('a','b')
+        def __init__(s,a,b): s.a,s.b=(a if isinstance(a,E)else C(a)),(b if isinstance(b,E)else C(b))
+        def d(s,x): return U(s.a.d(x),s.b.d(x))
+        def S(s):
+            a,b=s.a.S(),s.b.S()
+            if isinstance(b,C)and b.v==0:return a
+            if isinstance(a,C)and isinstance(b,C):return C(a.v-b.v)
+            return U(a,b)
+        def c(s): return f"({s.a.c()}-{s.b.c()})"
+    class M(E):
+        __slots__ = ('a','b')
+        def __init__(s,a,b): s.a,s.b=(a if isinstance(a,E)else C(a)),(b if isinstance(b,E)else C(b))
+        def d(s,x): return A(M(s.a,s.b.d(x)),M(s.a.d(x),s.b))
+        def S(s):
+            a,b=s.a.S(),s.b.S()
+            if isinstance(a,C)and a.v==0:return C(0)
+            if isinstance(b,C)and b.v==0:return C(0)
+            if isinstance(a,C)and a.v==1:return b
+            if isinstance(b,C)and b.v==1:return a
+            if isinstance(a,C)and isinstance(b,C):return C(a.v*b.v)
+            return M(a,b)
+        def c(s): return f"({s.a.c()}*{s.b.c()})"
+    class N(E):
+        __slots__ = ('a',)
+        def __init__(s,a): s.a=a if isinstance(a,E)else C(a)
+        def d(s,x): return N(s.a.d(x))
+        def S(s):
+            a=s.a.S()
+            if isinstance(a,C):return C(-a.v)
+            if isinstance(a,N):return a.a
+            return N(a)
+        def c(s): return f"(-{s.a.c()})"
+    class SN(E):
+        __slots__ = ('a',)
+        def __init__(s,a): s.a=a if isinstance(a,E)else C(a)
+        def d(s,x): return M(CS(s.a),s.a.d(x))
+        def S(s): return SN(s.a.S())
+        def c(s): return f"sin({s.a.c()})"
+    class CS(E):
+        __slots__ = ('a',)
+        def __init__(s,a): s.a=a if isinstance(a,E)else C(a)
+        def d(s,x): return N(M(SN(s.a),s.a.d(x)))
+        def S(s): return CS(s.a.S())
+        def c(s): return f"cos({s.a.c()})"
     
-    try:
-        import sympy as sp
-    except ImportError:
-        os.system(f'{sys.executable} -m pip install sympy -q > /dev/null 2>&1')
-        import sympy as sp
+    class SV:
+        __slots__ = ('e',)
+        def __init__(s,e): s.e=e if isinstance(e,E)else C(e)
+        def __add__(s,o): return SV(A(s.e,o.e if isinstance(o,SV)else o))
+        def __radd__(s,o): return s.__add__(o)
+        def __sub__(s,o): return SV(U(s.e,o.e if isinstance(o,SV)else o))
+        def __rsub__(s,o): return SV(U(C(o)if isinstance(o,(int,float))else o,s.e))
+        def __mul__(s,o): return SV(M(s.e,o.e if isinstance(o,SV)else o))
+        def __rmul__(s,o): return s.__mul__(o)
+        def __neg__(s): return SV(N(s.e))
+        def __truediv__(s,o):
+            if isinstance(o,(int,float)):return SV(M(s.e,C(1.0/o)))
+            raise NotImplementedError()
     
-    try:
-        import scipy
-    except ImportError:
-        os.system(f'{sys.executable} -m pip install scipy -q > /dev/null 2>&1')
+    class SM:
+        sin=staticmethod(lambda x:SV(SN(x.e))if isinstance(x,SV)else math.sin(x))
+        cos=staticmethod(lambda x:SV(CS(x.e))if isinstance(x,SV)else math.cos(x))
+        sum=staticmethod(lambda x:sum(x)if hasattr(x,'__iter__')else x)
     
-    try:
-        from numba import njit
-    except ImportError:
-        os.system(f'{sys.executable} -m pip install numba -q > /dev/null 2>&1')
-        from numba import njit
+    class SA:
+        def __init__(s,p,n): s.i=[SV(V(f"{p}[{i}]"))for i in range(n)]
+        def __getitem__(s,i): return s.i[i]
+        def __len__(s): return len(s.i)
     
-    from sympy import symbols, diff, cse
-    import math
+    q_s,qd_s=SA("q",n),SA("qdot",n)
+    L_r=L(q_s,qd_s,SM())
+    L_e=L_r.e if isinstance(L_r,SV)else C(L_r)
     
-    # 创建符号变量
-    q_syms = sp.symbols(f'q0:{n}', real=True)
-    qdot_syms = sp.symbols(f'qdot0:{n}', real=True)
+    F_e=[L_e.d(f"q[{i}]").S()for i in range(n)]
+    M_e,C_e=[],[]
+    for i in range(n):
+        dL=L_e.d(f"qdot[{i}]")
+        for j in range(n):
+            M_e.append(dL.d(f"qdot[{j}]").S())
+            C_e.append(dL.d(f"q[{j}]").S())
     
-    # 创建符号数组代理
-    class SymArray:
-        def __init__(self, syms):
-            self.syms = syms
-        def __getitem__(self, i):
-            return self.syms[i]
-        def __len__(self):
-            return len(self.syms)
+    sc={}
+    def col(e,d=0):
+        if d>100:return
+        if isinstance(e,(SN,CS)):
+            k=e.a.c()
+            if k not in sc:sc[k]=len(sc)
+        if hasattr(e,'a'):col(e.a,d+1)
+        if hasattr(e,'b'):col(e.b,d+1)
+    for e in F_e+M_e+C_e:col(e)
     
-    q_arr = SymArray(q_syms)
-    qdot_arr = SymArray(qdot_syms)
+    def rep(e):
+        if isinstance(e,SN):return f"_s{sc[e.a.c()]}"
+        if isinstance(e,CS):return f"_c{sc[e.a.c()]}"
+        if isinstance(e,(C,V)):return e.c()
+        if isinstance(e,A):return f"({rep(e.a)}+{rep(e.b)})"
+        if isinstance(e,U):return f"({rep(e.a)}-{rep(e.b)})"
+        if isinstance(e,M):return f"({rep(e.a)}*{rep(e.b)})"
+        if isinstance(e,N):return f"(-{rep(e.a)})"
+        return e.c()
     
-    # 用 sympy 的数学模块
-    class SympyMath:
-        sin = sp.sin
-        cos = sp.cos
-        sum = lambda self, x: sum(x) if hasattr(x, '__iter__') else x
+    code=f"#define _GNU_SOURCE\n#include<math.h>\n#include<string.h>\n#define N {n}\n"
+    # 优化求解器 - 减少分支和内存访问
+    code+="""
+__attribute__((hot)) void cal_impl(double* __restrict__ q,double* __restrict__ qdot,double* __restrict__ qddot){
+    double F[N],MM[N*N],b[N],y[N];
+"""
+    # 首先读取所有输入到局部变量
+    for i in range(n):
+        code+=f"double q{i}=q[{i}];\n"
+    for i in range(n):
+        code+=f"double qd{i}=qdot[{i}];\n"
+    # sincos 调用
+    for k,i in sorted(sc.items(),key=lambda x:x[1]):
+        k_local = k
+        for j in range(n):
+            k_local = k_local.replace(f"q[{j}]", f"q{j}")
+        code+=f"double _s{i},_c{i};sincos({k_local},&_s{i},&_c{i});\n"
     
-    # 计算拉格朗日量 L(q, qdot)
-    L_expr = L(q_arr, qdot_arr, SympyMath())
-    
-    # 计算 F = dL/dq
-    F_exprs = [diff(L_expr, q_syms[i]) for i in range(n)]
-    
-    # 计算 M = d²L/dqdot² (Hessian of L w.r.t. qdot)
-    M_exprs = [[diff(diff(L_expr, qdot_syms[i]), qdot_syms[j]) for j in range(n)] for i in range(n)]
-    
-    # 计算 C = d/dq (dL/dqdot)
-    dL_dqdot = [diff(L_expr, qdot_syms[i]) for i in range(n)]
-    C_exprs = [[diff(dL_dqdot[i], q_syms[j]) for j in range(n)] for i in range(n)]
-    
-    # 合并所有表达式进行 CSE 优化
-    flat_F = F_exprs
-    flat_M = [M_exprs[i][j] for i in range(n) for j in range(n)]
-    flat_C = [C_exprs[i][j] for i in range(n) for j in range(n)]
-    all_exprs = flat_F + flat_M + flat_C
-    
-    # Common Subexpression Elimination
-    replacements, reduced = cse(all_exprs, optimizations='basic')
-    
-    # 生成完整的 numba JIT 函数
-    code_lines = []
-    code_lines.append("@njit(fastmath=True)")
-    code_lines.append("def _cal_jit(q, qdot):")
+    def rep_local(e):
+        if isinstance(e,SN):return f"_s{sc[e.a.c()]}"
+        if isinstance(e,CS):return f"_c{sc[e.a.c()]}"
+        if isinstance(e,V):
+            nm = e.n
+            if nm.startswith("q["):
+                idx = nm[2:-1]
+                return f"q{idx}"
+            elif nm.startswith("qdot["):
+                idx = nm[5:-1]
+                return f"qd{idx}"
+            return nm
+        if isinstance(e,C):return e.c()
+        if isinstance(e,A):return f"({rep_local(e.a)}+{rep_local(e.b)})"
+        if isinstance(e,U):return f"({rep_local(e.a)}-{rep_local(e.b)})"
+        if isinstance(e,M):return f"({rep_local(e.a)}*{rep_local(e.b)})"
+        if isinstance(e,N):return f"(-{rep_local(e.a)})"
+        return e.c()
     
     for i in range(n):
-        code_lines.append(f"    q{i} = q[{i}]")
-    for i in range(n):
-        code_lines.append(f"    qdot{i} = qdot[{i}]")
-    
-    for sym, expr in replacements:
-        expr_str = str(expr).replace('sin', 'math.sin').replace('cos', 'math.cos')
-        code_lines.append(f"    {sym} = {expr_str}")
-    
-    code_lines.append(f"    M = np.empty(({n}, {n}), dtype=np.float64)")
-    code_lines.append(f"    b = np.empty({n}, dtype=np.float64)")
-    
-    M_reduced = reduced[n:n+n*n]
+        code+=f"F[{i}]={rep_local(F_e[i])};\n"
     for i in range(n):
         for j in range(n):
-            expr_str = str(M_reduced[i*n+j]).replace('sin', 'math.sin').replace('cos', 'math.cos')
-            code_lines.append(f"    M[{i}, {j}] = {expr_str}")
-    
-    F_reduced = reduced[:n]
-    C_reduced = reduced[n+n*n:]
+            code+=f"MM[{i*n+j}]={rep_local(M_e[i*n+j])};\n"
+    # 计算 b = F - C*qdot (直接计算，不存储 C)
     for i in range(n):
-        F_str = str(F_reduced[i]).replace('sin', 'math.sin').replace('cos', 'math.cos')
-        terms = []
+        terms = [f"F[{i}]"]
         for j in range(n):
-            c_val = C_reduced[i*n+j]
-            if c_val != 0:
-                c_str = str(c_val).replace('sin', 'math.sin').replace('cos', 'math.cos')
-                terms.append(f"({c_str}) * qdot{j}")
-        if terms:
-            code_lines.append(f"    b[{i}] = ({F_str}) - ({' + '.join(terms)})")
-        else:
-            code_lines.append(f"    b[{i}] = {F_str}")
+            e = C_e[i*n+j]
+            if not (isinstance(e, C) and e.v == 0):
+                terms.append(f"({rep_local(e)})*qd{j}")
+        code += f"y[{i}]={'-'.join(terms)};\n"
     
-    code_lines.append("    return np.linalg.solve(M, b)")
+    # 内联求解器
+    code+="""
+    // Gaussian elimination with partial pivoting
+    for(int k=0;k<N;k++){
+        int m=k;
+        {double v=MM[k*N+k],av=v<0?-v:v;
+        for(int i=k+1;i<N;i++){double t=MM[i*N+k],at=t<0?-t:t;if(at>av){av=at;m=i;}}}
+        if(m!=k){
+            double*pk=MM+k*N,*pm=MM+m*N;
+            for(int j=k;j<N;j++){double t=pk[j];pk[j]=pm[j];pm[j]=t;}
+            double t=y[k];y[k]=y[m];y[m]=t;
+        }
+        double inv=1.0/MM[k*N+k];
+        for(int i=k+1;i<N;i++){
+            double f=MM[i*N+k]*inv;
+            double*Ai=MM+i*N,*Ak=MM+k*N;
+            for(int j=k+1;j<N;j++)Ai[j]-=f*Ak[j];
+            y[i]-=f*y[k];
+        }
+    }
+    for(int i=N-1;i>=0;i--){
+        double s=y[i],*Ai=MM+i*N;
+        for(int j=i+1;j<N;j++)s-=Ai[j]*qddot[j];
+        qddot[i]=s/Ai[i];
+    }
+}"""
     
-    code_str = "\n".join(code_lines)
-    local_ns = {'np': np, 'math': math, 'njit': njit}
-    exec(compile(code_str, '<gc>', 'exec'), local_ns)
-    _cal_jit = local_ns['_cal_jit']
+    td=tempfile.mkdtemp()
+    cf,sf=os.path.join(td,"c.c"),os.path.join(td,"c.so")
+    with open(cf,"w")as f:f.write(code)
+    r=subprocess.run(["gcc","-O3","-ffast-math","-march=native","-funroll-all-loops","-ftree-vectorize","-fno-plt","-flto","-shared","-fPIC",cf,"-o",sf,"-lm"],capture_output=True)
+    if r.returncode!=0:raise RuntimeError(r.stderr.decode())
     
-    # 预编译
-    _q = np.zeros(n, dtype=np.float64)
-    _qdot = np.zeros(n, dtype=np.float64)
-    _cal_jit(_q, _qdot)
+    lib=ctypes.CDLL(sf)
+    _f=lib.cal_impl
+    _f.argtypes=[ctypes.c_void_p]*3
+    _f.restype=None
     
-    def cal(q, qdot, qddot):
-        return _cal_jit(q, qdot)
-    
+    def cal(q,qdot,qddot):
+        _f(q.ctypes.data,qdot.ctypes.data,qddot.ctypes.data)
     return cal
