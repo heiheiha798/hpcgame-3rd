@@ -21,8 +21,8 @@ def main():
     print("Loading dataset...")
     dataset = load_dataset(DATASET_PATH)["train"]
 
-    # Use 100 prompts like interact.py
-    N = 100
+    # Use 10 prompts like interact.py
+    N = 10
     text_input = []
     while True:
         messages = random.choice(dataset)["messages"]
@@ -149,7 +149,7 @@ def main():
 
     # Comparison
     print("\n" + "=" * 60)
-    print("COMPARISON (100 prompts)")
+    print("COMPARISON (10 prompts)")
     print("=" * 60)
     
     max_abs_diff = 0

@@ -1,3 +1,39 @@
+"""
+Sequence Packing + MLP Offloading Prefiller
+============================================
+
+优化总结:
+---------
+本次优化解决了两个关键问题，将运行时间从~19s降低到~14.4s：
+
+1. 序列打包 (Sequence Packing)
+   - 原问题: 每层对每个prompt串行计算，导致kernel launch开销巨大
+   - 解决方案: 将所有序列拼接成单个[1, Total_Tokens]张量，利用flash attention的varlen模式
+   - 关键实现: 
+     * 创建cu_seqlens累积长度张量 [0, len1, len1+len2, ...]
+     * 构建packed position_ids，每个序列从0开始重新编号
+     * 传递cu_seq_lens_q/k和max_length_q/k给FlashAttentionKwargs
+
+2. CUDA Stream同步Bug (Critical!)
+   - 原问题: MLP offloading使用ping-pong buffer，原代码用event.wait()同步
+   - 错误根因: event.wait()只阻塞CPU host，不阻塞CUDA stream！
+     导致transfer stream在default stream还在使用buffer时就开始覆盖写入
+   - 解决方案:
+     * 用 torch.cuda.current_stream().wait_event(event) 让default stream等待transfer stream
+     * 用 transfer_stream.wait_event(compute_done_event) 让transfer stream等待default stream
+   - 关键点: stream-to-stream同步必须用stream.wait_event()，而非event.wait()
+
+Debug过程:
+----------
+1. 实现packing后loss从0.5-2.0跳到8-12（完全错误）
+2. 测试发现N<=11(5184 tokens)正确，N>=12(5936 tokens)错误 -> 与数据量相关
+3. 单独测试model()直接调用 -> 正确 -> 排除packing逻辑问题  
+4. 测试layer-by-layer无MLP offloading -> 正确 -> 问题在offloading
+5. 定位到stream同步: 大batch时GPU计算时间长，prefetch覆盖了正在使用的buffer
+6. 添加torch.cuda.synchronize()验证 -> 正确但太慢
+7. 最终用正确的stream-to-stream同步替代，兼顾正确性和性能
+"""
+
 import time
 import json
 import torch
@@ -138,6 +174,7 @@ class MLPPipelineOffloadingManager:
         1. Start async transfer immediately (non-blocking)
         2. Only wait when we need to use the buffer
         3. Use events to track transfer completion and avoid overwrites
+        4. Ensure transfer stream waits for default stream before overwriting buffers
         """
         layer = self.model.model.layers[layer_idx]
         
@@ -145,8 +182,8 @@ class MLPPipelineOffloadingManager:
             # First layer: async load to ping buffer
             self._async_load_to_buffer(layer_idx, self.ping_gate, self.ping_up, self.ping_down, self.ping_event)
             
-            # Wait for transfer to complete before using
-            self.ping_event.wait()
+            # Wait for transfer to complete before using - let default stream wait on transfer stream
+            torch.cuda.current_stream().wait_event(self.ping_event)
             
             # Point to buffers
             layer.mlp.gate_proj.weight.data = self.ping_gate
@@ -154,33 +191,38 @@ class MLPPipelineOffloadingManager:
             layer.mlp.down_proj.weight.data = self.ping_down
             self.current_buffer = 'ping'
             
-            # Async prefetch layer 1 to pong (no wait)
+            # Async prefetch layer 1 to pong (no wait needed as pong is not in use)
             if prefetch_next_idx is not None and prefetch_next_idx < self.total_layers:
                 self._async_load_to_buffer(prefetch_next_idx, self.pong_gate, self.pong_up, self.pong_down, self.pong_event)
                 self.prefetch_in_progress = True
         else:
+            # Record an event on default stream to mark current layer completion
+            compute_done_event = torch.cuda.Event()
+            compute_done_event.record(torch.cuda.current_stream())
+            
             # Switch buffer and wait for the buffer we'll use
             if self.current_buffer == 'ping':
-                # Wait for pong transfer to complete
+                # Wait for pong transfer to complete - let default stream wait on transfer stream
                 if self.prefetch_in_progress:
-                    self.pong_event.wait()
+                    torch.cuda.current_stream().wait_event(self.pong_event)
                 
                 layer.mlp.gate_proj.weight.data = self.pong_gate
                 layer.mlp.up_proj.weight.data = self.pong_up
                 layer.mlp.down_proj.weight.data = self.pong_down
                 self.current_buffer = 'pong'
                 
-                # Async prefetch next to ping (wait for previous ping transfer first to avoid overwrite)
+                # Async prefetch next to ping
                 if prefetch_next_idx is not None and prefetch_next_idx < self.total_layers:
-                    self.ping_event.wait()  # Ensure previous ping transfer is done
+                    # Transfer stream must wait for default stream to finish using ping buffer
+                    self.transfer_stream.wait_event(compute_done_event)
                     self._async_load_to_buffer(prefetch_next_idx, self.ping_gate, self.ping_up, self.ping_down, self.ping_event)
                     self.prefetch_in_progress = True
                 else:
                     self.prefetch_in_progress = False
             else:
-                # Wait for ping transfer to complete
+                # Wait for ping transfer to complete - let default stream wait on transfer stream
                 if self.prefetch_in_progress:
-                    self.ping_event.wait()
+                    torch.cuda.current_stream().wait_event(self.ping_event)
                 
                 layer.mlp.gate_proj.weight.data = self.ping_gate
                 layer.mlp.up_proj.weight.data = self.ping_up
@@ -189,7 +231,8 @@ class MLPPipelineOffloadingManager:
                 
                 # Async prefetch next to pong
                 if prefetch_next_idx is not None and prefetch_next_idx < self.total_layers:
-                    self.pong_event.wait()  # Ensure previous pong transfer is done
+                    # Transfer stream must wait for default stream to finish using pong buffer
+                    self.transfer_stream.wait_event(compute_done_event)
                     self._async_load_to_buffer(prefetch_next_idx, self.pong_gate, self.pong_up, self.pong_down, self.pong_event)
                     self.prefetch_in_progress = True
                 else:
@@ -236,64 +279,80 @@ print('ready', flush=True)
 
 text = json.loads(input())
 
-# 预先tokenize所有文本并存储
-tokenized_inputs = []
+# Packing优化：将所有序列打包成一维，使用flash attention的cu_seqlens
+all_ids_list = []
+seqlens = []
 for t in text:
     input_dict = tokenizer(t, return_tensors="pt")
-    input_ids = input_dict["input_ids"].cuda()
-    seq_length = input_ids.shape[1]
-    
-    # 预计算embedding和position embeddings
-    position_ids = position_ids_buffer[:, :seq_length]
-    hidden = model.model.embed_tokens(input_ids)
-    pos_emb = model.model.rotary_emb(hidden, position_ids)
-    
-    tokenized_inputs.append({
-        'input_ids': input_ids,
-        'seq_length': seq_length,
-        'hidden_states': hidden,
-        'position_ids': position_ids,
-        'position_embeddings': pos_emb,
-        'cache_position': cache_position_buffer[:seq_length]
-    })
+    ids = input_dict["input_ids"].squeeze(0)  # [seq_len]
+    all_ids_list.append(ids)
+    seqlens.append(ids.shape[0])
 
-# 分层处理：每层处理所有样本
-# 这样每层只需要load一次MLP weights
+# 拼接成 [1, Total_Tokens]
+all_input_ids_flat = torch.cat(all_ids_list, dim=0).unsqueeze(0).cuda()
+total_tokens = all_input_ids_flat.shape[1]
+
+# 创建position_ids：每个序列从0开始
+position_ids_list = [torch.arange(l, dtype=torch.long) for l in seqlens]
+position_ids_flat = torch.cat(position_ids_list, dim=0).unsqueeze(0).cuda()
+
+# cache_position同样拼接
+cache_position_flat = torch.cat([torch.arange(l) for l in seqlens]).cuda()
+
+# 创建cu_seqlens用于flash attention varlen (必须传递给FlashAttentionKwargs)
+seqlens_tensor = torch.tensor(seqlens, dtype=torch.int32, device='cuda')
+cu_seqlens = torch.nn.functional.pad(torch.cumsum(seqlens_tensor, dim=0), (1, 0)).to(torch.int32)
+max_seqlen = max(seqlens)
+
+# 重置MLP manager状态
+mlp_manager.current_buffer = None
+mlp_manager.prefetch_in_progress = False
+
 with torch.no_grad():
+    # 预计算embedding和position embeddings
+    hidden_states_flat = model.model.embed_tokens(all_input_ids_flat)
+    position_embeddings_flat = model.model.rotary_emb(hidden_states_flat, position_ids_flat)
+
+    # 分层处理：每层只调用一次kernel
     for layer_idx in range(total_layers):
         nvtx.range_push(f"Layer {layer_idx}")
         
-        # 准备当前层的MLP weights
         next_idx = layer_idx + 1 if layer_idx + 1 < total_layers else None
         mlp_manager.prepare_layer(layer_idx, next_idx)
         
-        # 处理所有样本的当前层
-        for tok_input in tokenized_inputs:
-            hidden = tok_input['hidden_states']
-            hidden = model.model.layers[layer_idx](
-                hidden,
-                attention_mask=None,
-                position_ids=tok_input['position_ids'],
-                cache_position=tok_input['cache_position'],
-                position_embeddings=tok_input['position_embeddings']
-            )
-            tok_input['hidden_states'] = hidden
+        # 传递cu_seqlens到FlashAttentionKwargs，使flash attention使用varlen模式
+        hidden_states_flat = model.model.layers[layer_idx](
+            hidden_states_flat,
+            attention_mask=None,
+            position_ids=position_ids_flat,
+            cache_position=cache_position_flat,
+            position_embeddings=position_embeddings_flat,
+            cu_seq_lens_q=cu_seqlens,
+            cu_seq_lens_k=cu_seqlens,
+            max_length_q=max_seqlen,
+            max_length_k=max_seqlen,
+        )
         
         nvtx.range_pop()
     
-    # 最终norm和loss计算
-    for i, tok_input in enumerate(tokenized_inputs):
-        hidden = model.model.norm(tok_input['hidden_states'])
-        logits = model.lm_head(hidden)
+    # 最终norm和logits计算
+    hidden_states_flat = model.model.norm(hidden_states_flat)
+    logits_flat = model.lm_head(hidden_states_flat)
+    
+    # 根据序列边界切分计算loss
+    start_ptr = 0
+    for i, seq_len in enumerate(seqlens):
+        end_ptr = start_ptr + seq_len
         
-        shift_logits = logits[0, :-1, :].contiguous()
-        shift_labels = tok_input['input_ids'][0, 1:].contiguous()
+        seq_logits = logits_flat[0, start_ptr:end_ptr-1, :].contiguous()
+        seq_labels = all_input_ids_flat[0, start_ptr+1:end_ptr].contiguous()
         
         loss = torch.nn.functional.cross_entropy(
-            shift_logits.float(),
-            shift_labels,
+            seq_logits.float(),
+            seq_labels,
             reduction='mean'
         )
         
         print(f"{loss.item()}", flush=True)
-        del hidden, logits
+        
+        start_ptr = end_ptr
