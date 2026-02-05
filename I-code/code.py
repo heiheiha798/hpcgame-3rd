@@ -236,25 +236,29 @@ __attribute__((hot)) void cal_impl(double* __restrict__ q,double* __restrict__ q
     _f.argtypes=[ctypes.c_void_p]*3
     _f.restype=None
     
-    # 使用 from_buffer 获取指针，并缓存结果
+    # 使用 from_buffer 获取指针，并完全缓存
     c_double_n = ctypes.c_double * n
     _addressof = ctypes.addressof
     _from_buffer = c_double_n.from_buffer
     
-    # 缓存 from_buffer 的结果
+    # 缓存 from_buffer 结果和 addressof 结果
     _last_q = _last_qd = _last_qdd = None
     _c_q = _c_qd = _c_qdd = None
+    _ptr_q = _ptr_qd = _ptr_qdd = 0
     
     def cal(q,qdot,qddot):
-        nonlocal _last_q, _last_qd, _last_qdd, _c_q, _c_qd, _c_qdd
+        nonlocal _last_q, _last_qd, _last_qdd, _c_q, _c_qd, _c_qdd, _ptr_q, _ptr_qd, _ptr_qdd
         if q is not _last_q:
             _last_q = q
             _c_q = _from_buffer(q)
+            _ptr_q = _addressof(_c_q)
         if qdot is not _last_qd:
             _last_qd = qdot
             _c_qd = _from_buffer(qdot)
+            _ptr_qd = _addressof(_c_qd)
         if qddot is not _last_qdd:
             _last_qdd = qddot
             _c_qdd = _from_buffer(qddot)
-        _f(_addressof(_c_q), _addressof(_c_qd), _addressof(_c_qdd))
+            _ptr_qdd = _addressof(_c_qdd)
+        _f(_ptr_q, _ptr_qd, _ptr_qdd)
     return cal
