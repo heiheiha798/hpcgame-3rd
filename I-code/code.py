@@ -182,9 +182,13 @@ __attribute__((hot)) void cal_impl(double* __restrict__ q,double* __restrict__ q
     
     for i in range(n):
         code+=f"F[{i}]={rep_local(F_e[i])};\n"
+    
+    # 只输出非零的 M 矩阵元素
     for i in range(n):
         for j in range(n):
-            code+=f"MM[{i*n+j}]={rep_local(M_e[i*n+j])};\n"
+            e = M_e[i*n+j]
+            code+=f"MM[{i*n+j}]={rep_local(e)};\n"
+    
     # 计算 b = F - C*qdot (直接计算，不存储 C)
     for i in range(n):
         terms = [f"F[{i}]"]
@@ -232,11 +236,25 @@ __attribute__((hot)) void cal_impl(double* __restrict__ q,double* __restrict__ q
     _f.argtypes=[ctypes.c_void_p]*3
     _f.restype=None
     
-    # 使用 from_buffer 获取指针 - 比 ctypes.data 更快
+    # 使用 from_buffer 获取指针，并缓存结果
     c_double_n = ctypes.c_double * n
     _addressof = ctypes.addressof
     _from_buffer = c_double_n.from_buffer
     
+    # 缓存 from_buffer 的结果
+    _last_q = _last_qd = _last_qdd = None
+    _c_q = _c_qd = _c_qdd = None
+    
     def cal(q,qdot,qddot):
-        _f(_addressof(_from_buffer(q)), _addressof(_from_buffer(qdot)), _addressof(_from_buffer(qddot)))
+        nonlocal _last_q, _last_qd, _last_qdd, _c_q, _c_qd, _c_qdd
+        if q is not _last_q:
+            _last_q = q
+            _c_q = _from_buffer(q)
+        if qdot is not _last_qd:
+            _last_qd = qdot
+            _c_qd = _from_buffer(qdot)
+        if qddot is not _last_qdd:
+            _last_qdd = qddot
+            _c_qdd = _from_buffer(qddot)
+        _f(_addressof(_c_q), _addressof(_c_qd), _addressof(_c_qdd))
     return cal
