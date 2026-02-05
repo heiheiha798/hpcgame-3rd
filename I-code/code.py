@@ -143,10 +143,11 @@ def gc(L, n):
         return e.c()
     
     code=f"#define _GNU_SOURCE\n#include<math.h>\n#include<string.h>\n#define N {n}\n"
-    # 优化求解器 - 减少分支和内存访问
+    
+    # 生成计算核心函数
     code+="""
 __attribute__((hot)) void cal_impl(double* __restrict__ q,double* __restrict__ qdot,double* __restrict__ qddot){
-    double F[N],MM[N*N],b[N],y[N];
+    double F[N],MM[N*N],y[N];
 """
     # 首先读取所有输入到局部变量
     for i in range(n):
@@ -231,20 +232,11 @@ __attribute__((hot)) void cal_impl(double* __restrict__ q,double* __restrict__ q
     _f.argtypes=[ctypes.c_void_p]*3
     _f.restype=None
     
-    # 直接缓存 - 最后一组调用的数组通常是同一组
-    _last_q = _last_qd = _last_qdd = None
-    _ptr_q = _ptr_qd = _ptr_qdd = 0
+    # 使用 from_buffer 获取指针 - 比 ctypes.data 更快
+    c_double_n = ctypes.c_double * n
+    _addressof = ctypes.addressof
+    _from_buffer = c_double_n.from_buffer
     
     def cal(q,qdot,qddot):
-        nonlocal _last_q, _last_qd, _last_qdd, _ptr_q, _ptr_qd, _ptr_qdd
-        if q is not _last_q:
-            _last_q = q
-            _ptr_q = q.ctypes.data
-        if qdot is not _last_qd:
-            _last_qd = qdot
-            _ptr_qd = qdot.ctypes.data
-        if qddot is not _last_qdd:
-            _last_qdd = qddot
-            _ptr_qdd = qddot.ctypes.data
-        _f(_ptr_q, _ptr_qd, _ptr_qdd)
+        _f(_addressof(_from_buffer(q)), _addressof(_from_buffer(qdot)), _addressof(_from_buffer(qddot)))
     return cal
