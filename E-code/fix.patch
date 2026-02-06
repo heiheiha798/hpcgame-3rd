@@ -1,0 +1,68 @@
+From ad3642f3ac3b21f284f5329493734b8ab4a5b507 Mon Sep 17 00:00:00 2001
+From: Your Name <you@example.com>
+Date: Thu, 5 Feb 2026 14:49:28 +0000
+Subject: [PATCH] fix
+
+---
+ param.h | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/param.h b/param.h
+index 8112e8915..700817b4b 100644
+--- a/param.h
++++ b/param.h
+@@ -2732,6 +2732,7 @@ USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ #define SGEMM_DEFAULT_UNROLL_N  8
+ #define DGEMM_DEFAULT_UNROLL_M  2
+ #define DGEMM_DEFAULT_UNROLL_N  8
++#define DGEMM_DEFAULT_UNROLL_MN  16
+ #define CGEMM_DEFAULT_UNROLL_M  1
+ #define CGEMM_DEFAULT_UNROLL_N  4
+ #define ZGEMM_DEFAULT_UNROLL_M  1
+@@ -2950,6 +2951,7 @@ USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ 
+ #define DGEMM_DEFAULT_UNROLL_M  2
+ #define DGEMM_DEFAULT_UNROLL_N  8
++#define DGEMM_DEFAULT_UNROLL_MN  16
+ 
+ #define CGEMM_DEFAULT_UNROLL_M  1
+ #define CGEMM_DEFAULT_UNROLL_N  4
+@@ -3233,6 +3235,7 @@ USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ 
+ #define DGEMM_DEFAULT_UNROLL_M  8
+ #define DGEMM_DEFAULT_UNROLL_N  8
++#define DGEMM_DEFAULT_UNROLL_MN  16
+ 
+ #define CGEMM_DEFAULT_UNROLL_M  8
+ #define CGEMM_DEFAULT_UNROLL_N  8
+@@ -3636,6 +3639,7 @@ is a big desktop or server with abundant cache rather than a phone or embedded d
+ 
+ #define DGEMM_DEFAULT_UNROLL_M  4 // Actually 2VL (8) but kept separate to keep copies separate
+ #define DGEMM_DEFAULT_UNROLL_N  8
++#define DGEMM_DEFAULT_UNROLL_MN  16
+ 
+ #define CGEMM_DEFAULT_UNROLL_M  2
+ #define CGEMM_DEFAULT_UNROLL_N  4
+@@ -3767,6 +3771,7 @@ Until then, just keep it different than DGEMM_DEFAULT_UNROLL_N to keep copy rout
+ Until then, just keep it different than DGEMM_DEFAULT_UNROLL_N to keep copy routines in both directions seperated. */
+ #define DGEMM_DEFAULT_UNROLL_M  2 
+ #define DGEMM_DEFAULT_UNROLL_N  8
++#define DGEMM_DEFAULT_UNROLL_MN  16
+ 
+ #define DGEMM_DEFAULT_UNROLL_MN  32
+ 
+@@ -3803,9 +3808,11 @@ Until then, just keep it different than DGEMM_DEFAULT_UNROLL_N to keep copy rout
+ 
+ #define SGEMM_DEFAULT_UNROLL_M  4 // Actually 1VL (8) but kept seperate to keep copies seperate
+ #define SGEMM_DEFAULT_UNROLL_N  8
++#define SGEMM_DEFAULT_UNROLL_MN  16
+ 
+ #define DGEMM_DEFAULT_UNROLL_M  4
+ #define DGEMM_DEFAULT_UNROLL_N  8
++#define DGEMM_DEFAULT_UNROLL_MN  16
+ 
+ #define CGEMM_DEFAULT_UNROLL_M  2
+ #define CGEMM_DEFAULT_UNROLL_N  4
+-- 
+2.52.0
+
