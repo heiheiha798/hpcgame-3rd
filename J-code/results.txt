@@ -1,0 +1,41 @@
+# 1
+Time: 2.576589s (goal: 3.000s, limit: 10.0s) Power Penalty: 1.00 (max consecutive violations: 0) Raw Score: 40.00 × Penalty: 1.00 = Final: 0.00 / 40
+Program crashed or exceeded time limit of 10s
+
+==========================================
+ Power Server Running on Port 19937
+ Waiting for START signal
+==========================================
+Protocol: START  , END, GET
+[LD_PRELOAD] Cgroup cpuset: 32-63
+[LD_PRELOAD] Setting affinity to 32 CPUs
+[LD_PRELOAD] Affinity set successfully
+bash: line 70:    33 Segmentation fault      (core dumped) ./solution /tmpfs/text.bin /tmpfs/patterns.bin 0.out 2>&1
+
+# 2
+Time: 2.589601s (goal: 6.000s, limit: 20.0s) Power Penalty: 1.00 (max consecutive violations: 0) Raw Score: 20.00 × Penalty: 1.00 = Final: 0.00 / 20
+Program crashed or exceeded time limit of 20s
+
+==========================================
+ Power Server Running on Port 19937
+ Waiting for START signal
+==========================================
+Protocol: START  , END, GET
+[LD_PRELOAD] Cgroup cpuset: 32-63
+[LD_PRELOAD] Setting affinity to 32 CPUs
+[LD_PRELOAD] Affinity set successfully
+bash: line 70:    33 Segmentation fault      (core dumped) ./solution /tmpfs/text.bin /tmpfs/patterns.bin 1.out 2>&1
+
+# 3
+Time: 2.602873s (goal: 6.000s, limit: 20.0s) Power Penalty: 1.00 (max consecutive violations: 0) Raw Score: 40.00 × Penalty: 1.00 = Final: 0.00 / 40
+Program crashed or exceeded time limit of 20s
+
+==========================================
+ Power Server Running on Port 19937
+ Waiting for START signal
+==========================================
+Protocol: START  , END, GET
+[LD_PRELOAD] Cgroup cpuset: 32-63
+[LD_PRELOAD] Setting affinity to 32 CPUs
+[LD_PRELOAD] Affinity set successfully
+bash: line 70:    33 Segmentation fault      (core dumped) ./solution /tmpfs/text.bin /tmpfs/patterns.bin 2.out 2>&1
