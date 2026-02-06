@@ -1,237 +1,188 @@
 import torch
-import triton
-import triton.language as tl
+import tilelang
+from tilelang import language as T
 
 
-@triton.jit
-def _sparse_attention_fwd_kernel_v2(
-    Q, K, V, Index, Out,
-    sm_scale,
-    stride_qb, stride_qh, stride_qn, stride_qd,
-    stride_kb, stride_kh, stride_km, stride_kd,
-    stride_vb, stride_vh, stride_vm, stride_vd,
-    stride_ib, stride_ih, stride_in, stride_ik,
-    stride_ob, stride_oh, stride_on, stride_od,
-    H_Q: tl.constexpr, H_K: tl.constexpr,
-    N: tl.constexpr, M: tl.constexpr, D_H: tl.constexpr,
-    TOP_K: tl.constexpr, BS: tl.constexpr,
-    BLOCK_M: tl.constexpr, BLOCK_D: tl.constexpr,
-):
+# TileLang implementation
+@tilelang.jit(
+    out_idx=[-1],
+    pass_configs={
+        tilelang.PassConfigKey.TL_ENABLE_FAST_MATH: True,
+        tilelang.PassConfigKey.TL_DISABLE_TMA_LOWER: True,
+        tilelang.PassConfigKey.TL_DISABLE_WARP_SPECIALIZED: True,
+    },
+)
+def tilelang_sparse_attention_kernel(batch, heads_q, heads_kv, seq_len, kv_len, dim, scale, block_size, top_k):
     """
-    Optimized sparse attention kernel processing BLOCK_M queries at once.
-    Uses tl.dot for efficient matrix multiplication.
+    TileLang sparse attention kernel.
+    
+    Input shapes:
+        Q: [B, H_Q, N, D_H]
+        K: [B, H_K, M, D_H]
+        V: [B, H_K, M, D_H]
+        Index: [B, H_K, N, TOP_K]
+    Output:
+        O: [B, H_Q, N, D_H]
     """
-    pid_b = tl.program_id(0)
-    pid_hq = tl.program_id(1)
-    pid_m = tl.program_id(2)
+    tl_scale = scale * 1.44269504  # log2(e) for exp2
     
-    # GQA mapping
-    g = H_Q // H_K
-    pid_hk = pid_hq // g
+    groups = heads_q // heads_kv
     
-    # Query range
-    q_start = pid_m * BLOCK_M
-    q_offs = q_start + tl.arange(0, BLOCK_M)
-    q_mask = q_offs < N
+    q_shape = [batch, heads_q, seq_len, dim]
+    kv_shape = [batch, heads_kv, kv_len, dim]
+    index_shape = [batch, heads_kv, seq_len, top_k]
     
-    # D offsets
-    d_offs = tl.arange(0, BLOCK_D)
-    d_mask = d_offs < D_H
+    dtype = T.float16
+    accum_dtype = T.float32
+    index_dtype = T.int32
     
-    # Load Q block: [BLOCK_M, BLOCK_D]
-    q_ptrs = Q + pid_b * stride_qb + pid_hq * stride_qh + \
-             q_offs[:, None] * stride_qn + d_offs[None, :] * stride_qd
-    q_block = tl.load(q_ptrs, mask=q_mask[:, None] & d_mask[None, :], other=0.0).to(tl.float32)
+    BS = block_size
+    BK = BV = tilelang.math.next_power_of_2(dim) if dim <= 128 else 128
     
-    # Online softmax accumulators: [BLOCK_M]
-    m_i = tl.full([BLOCK_M], float('-inf'), dtype=tl.float32)
-    l_i = tl.zeros([BLOCK_M], dtype=tl.float32)
-    acc = tl.zeros([BLOCK_M, BLOCK_D], dtype=tl.float32)
+    num_stages = 2
+    threads = 32
     
-    # KV offsets
-    kv_offs = tl.arange(0, BS)
+    NV = tilelang.cdiv(dim, BV)
     
-    # Loop over TOP_K blocks
-    for k_idx in range(TOP_K):
-        # Load block indices: [BLOCK_M]
-        idx_ptrs = Index + pid_b * stride_ib + pid_hk * stride_ih + \
-                   q_offs * stride_in + k_idx * stride_ik
-        block_indices = tl.load(idx_ptrs, mask=q_mask, other=-1)
-        
-        # Process each query position
-        for local_q in tl.static_range(BLOCK_M):
-            global_q = q_start + local_q
-            block_idx = block_indices[local_q]
+    @T.prim_func
+    def sparse_attn_main(
+        Q: T.Tensor(q_shape, dtype),
+        K: T.Tensor(kv_shape, dtype),
+        V: T.Tensor(kv_shape, dtype),
+        BlockIndices: T.Tensor(index_shape, index_dtype),
+        Output: T.Tensor(q_shape, dtype),
+    ):
+        # Grid: (seq_len, NV, batch * heads_kv)
+        with T.Kernel(seq_len, NV, batch * heads_kv, threads=threads) as (bx, by, bz):
+            Q_shared = T.alloc_shared([groups, BK], dtype)
+            K_shared = T.alloc_shared([BS, BK], dtype)
+            V_shared = T.alloc_shared([BS, BV], dtype)
+            O_shared = T.alloc_shared([groups, BV], dtype)
             
-            valid_block = (block_idx >= 0) & (global_q < N)
-            kv_start = tl.where(valid_block, block_idx * BS, 0)
+            acc_s = T.alloc_fragment([groups, BS], accum_dtype)
+            acc_s_cast = T.alloc_fragment([groups, BS], dtype)
+            acc_o = T.alloc_fragment([groups, BV], accum_dtype)
+            scores_max = T.alloc_fragment([groups], accum_dtype)
+            scores_max_prev = T.alloc_fragment([groups], accum_dtype)
+            scores_scale = T.alloc_fragment([groups], accum_dtype)
+            scores_sum = T.alloc_fragment([groups], accum_dtype)
+            logsum = T.alloc_fragment([groups], accum_dtype)
             
-            # Load K block: [BS, BLOCK_D]
-            k_ptrs = K + pid_b * stride_kb + pid_hk * stride_kh + \
-                     (kv_start + kv_offs[:, None]) * stride_km + d_offs[None, :] * stride_kd
-            k_block = tl.load(k_ptrs, mask=valid_block & d_mask[None, :], other=0.0).to(tl.float32)
+            i_n = bx  # query position
+            i_v = by  # V chunk index
+            i_bh = bz
+            i_b = i_bh // heads_kv  # batch index
+            i_hk = i_bh % heads_kv  # KV head index
             
-            # Load V block: [BS, BLOCK_D]
-            v_ptrs = V + pid_b * stride_vb + pid_hk * stride_vh + \
-                     (kv_start + kv_offs[:, None]) * stride_vm + d_offs[None, :] * stride_vd
-            v_block = tl.load(v_ptrs, mask=valid_block & d_mask[None, :], other=0.0).to(tl.float32)
+            # Load Q for all G heads in this group: Q[b, hk*G:(hk+1)*G, n, :]
+            T.copy(Q[i_b, i_hk * groups : (i_hk + 1) * groups, i_n, :], Q_shared)
             
-            # Get Q vector for this query
-            q_vec = q_block[local_q, :]
+            T.fill(acc_o, 0)
+            T.fill(logsum, 0)
+            T.fill(scores_max, -T.infinity(accum_dtype))
             
-            # QK^T: [BS]
-            qk = tl.sum(q_vec[None, :] * k_block, axis=1) * sm_scale
+            # Loop over top_k blocks
+            for i in T.Pipelined(top_k, num_stages=num_stages):
+                block_idx = BlockIndices[i_b, i_hk, i_n, i]
+                kv_start = block_idx * BS
+                
+                # Only process valid blocks (block_idx >= 0) and causal (kv_start <= i_n)
+                if block_idx >= 0 and kv_start <= i_n:
+                    # Load K block: K[b, hk, kv_start:kv_start+BS, :]
+                    T.copy(K[i_b, i_hk, kv_start : kv_start + BS, :], K_shared)
+                    
+                    # Causal mask: only attend to positions <= current query position
+                    for gi, si in T.Parallel(groups, BS):
+                        acc_s[gi, si] = T.if_then_else(
+                            i_n >= (kv_start + si), 0, -T.infinity(acc_s.dtype)
+                        )
+                    
+                    # QK^T: [G, BS]
+                    T.gemm(Q_shared, K_shared, acc_s, transpose_B=True, policy=T.GemmWarpPolicy.FullRow)
+                    
+                    # Online softmax
+                    T.copy(scores_max, scores_max_prev)
+                    T.fill(scores_max, -T.infinity(accum_dtype))
+                    T.reduce_max(acc_s, scores_max, dim=1, clear=True)
+                    
+                    for gi in T.Parallel(groups):
+                        scores_scale[gi] = T.exp2(scores_max_prev[gi] * tl_scale - scores_max[gi] * tl_scale)
+                    
+                    for gi, si in T.Parallel(groups, BS):
+                        acc_s[gi, si] = T.exp2(acc_s[gi, si] * tl_scale - scores_max[gi] * tl_scale)
+                    
+                    T.reduce_sum(acc_s, scores_sum, dim=1)
+                    
+                    for gi in T.Parallel(groups):
+                        logsum[gi] = logsum[gi] * scores_scale[gi] + scores_sum[gi]
+                    
+                    T.copy(acc_s, acc_s_cast)
+                    
+                    # Rescale previous output
+                    for gi, vi in T.Parallel(groups, BV):
+                        acc_o[gi, vi] *= scores_scale[gi]
+                    
+                    # Load V block: V[b, hk, kv_start:kv_start+BS, v_chunk]
+                    T.copy(V[i_b, i_hk, kv_start : kv_start + BS, i_v * BV : (i_v + 1) * BV], V_shared)
+                    
+                    # P @ V
+                    T.gemm(acc_s_cast, V_shared, acc_o, policy=T.GemmWarpPolicy.FullRow)
             
-            # Causal mask
-            kv_positions = kv_start + kv_offs
-            causal_mask = (kv_positions <= global_q) & valid_block
-            qk = tl.where(causal_mask, qk, float('-inf'))
+            # Normalize by logsum
+            for gi, vi in T.Parallel(groups, BV):
+                acc_o[gi, vi] /= logsum[gi]
             
-            # Online softmax
-            m_curr = tl.max(qk)
-            m_prev = m_i[local_q]
-            m_new = tl.maximum(m_prev, m_curr)
-            
-            alpha = tl.exp(m_prev - m_new)
-            p = tl.exp(qk - m_new)
-            l_curr = tl.sum(p)
-            l_new = l_i[local_q] * alpha + l_curr
-            
-            # p @ V
-            pv = tl.sum(p[:, None] * v_block, axis=0)
-            
-            # Update
-            acc[local_q, :] = acc[local_q, :] * alpha + pv
-            m_i[local_q] = m_new
-            l_i[local_q] = l_new
+            T.copy(acc_o, O_shared)
+            T.copy(O_shared, Output[i_b, i_hk * groups : (i_hk + 1) * groups, i_n, i_v * BV : (i_v + 1) * BV])
     
-    # Normalize
-    acc = acc / tl.maximum(l_i[:, None], 1e-6)
-    
-    # Store
-    out_ptrs = Out + pid_b * stride_ob + pid_hq * stride_oh + \
-               q_offs[:, None] * stride_on + d_offs[None, :] * stride_od
-    tl.store(out_ptrs, acc.to(Out.dtype.element_ty), mask=q_mask[:, None] & d_mask[None, :])
+    return sparse_attn_main
 
 
-@triton.jit
-def _sparse_attention_fwd_kernel(
-    Q, K, V, Index, Out,
-    sm_scale,
-    stride_qb, stride_qh, stride_qn, stride_qd,
-    stride_kb, stride_kh, stride_km, stride_kd,
-    stride_vb, stride_vh, stride_vm, stride_vd,
-    stride_ib, stride_ih, stride_in, stride_ik,
-    stride_ob, stride_oh, stride_on, stride_od,
-    H_Q: tl.constexpr, H_K: tl.constexpr,
-    N: tl.constexpr, M: tl.constexpr, D_H: tl.constexpr,
-    TOP_K: tl.constexpr, BS: tl.constexpr,
-    BLOCK_D: tl.constexpr,
-):
-    """Original per-query kernel for fallback."""
-    pid_b = tl.program_id(0)
-    pid_hq = tl.program_id(1)
-    pid_n = tl.program_id(2)
-    
-    g = H_Q // H_K
-    pid_hk = pid_hq // g
-    
-    d_offs = tl.arange(0, BLOCK_D)
-    d_mask = d_offs < D_H
-    
-    q_ptrs = Q + pid_b * stride_qb + pid_hq * stride_qh + pid_n * stride_qn + d_offs * stride_qd
-    q_vec = tl.load(q_ptrs, mask=d_mask, other=0.0).to(tl.float32)
-    
-    m_i = tl.full([1], float('-inf'), dtype=tl.float32)
-    l_i = tl.zeros([1], dtype=tl.float32)
-    acc = tl.zeros([BLOCK_D], dtype=tl.float32)
-    
-    kv_offs = tl.arange(0, BS)
-    
-    for k_idx in range(TOP_K):
-        idx_ptr = Index + pid_b * stride_ib + pid_hk * stride_ih + pid_n * stride_in + k_idx * stride_ik
-        block_idx = tl.load(idx_ptr)
-        
-        valid_block = block_idx >= 0
-        kv_start = tl.where(valid_block, block_idx * BS, 0)
-        
-        k_ptrs = K + pid_b * stride_kb + pid_hk * stride_kh + \
-                 (kv_start + kv_offs[:, None]) * stride_km + d_offs[None, :] * stride_kd
-        k_block = tl.load(k_ptrs, mask=valid_block & (d_offs[None, :] < D_H), other=0.0).to(tl.float32)
-        
-        v_ptrs = V + pid_b * stride_vb + pid_hk * stride_vh + \
-                 (kv_start + kv_offs[:, None]) * stride_vm + d_offs[None, :] * stride_vd
-        v_block = tl.load(v_ptrs, mask=valid_block & (d_offs[None, :] < D_H), other=0.0).to(tl.float32)
-        
-        qk = tl.sum(q_vec[None, :] * k_block, axis=1) * sm_scale
-        
-        kv_positions = kv_start + kv_offs
-        causal_mask = kv_positions <= pid_n
-        combined_mask = valid_block & causal_mask
-        qk = tl.where(combined_mask, qk, float('-inf'))
-        
-        m_curr = tl.max(qk)
-        m_new = tl.maximum(m_i, m_curr)
-        
-        alpha = tl.exp(m_i - m_new)
-        p = tl.exp(qk - m_new)
-        l_curr = tl.sum(p)
-        l_new = l_i * alpha + l_curr
-        
-        pv = tl.sum(p[:, None] * v_block, axis=0)
-        acc = acc * alpha + pv
-        
-        m_i = m_new
-        l_i = l_new
-    
-    acc = tl.where(l_i > 0, acc / l_i, acc)
-    
-    out_ptrs = Out + pid_b * stride_ob + pid_hq * stride_oh + pid_n * stride_on + d_offs * stride_od
-    tl.store(out_ptrs, acc.to(Out.dtype.element_ty), mask=d_mask)
+# Cache for compiled kernels
+_kernel_cache = {}
 
 
 def sparse_attention(q, k, v, index, block_size, sm_scale):
     """
     Sparse attention with block-based Top-K selection.
+    
+    Args:
+        q: [B, H_Q, N, D_H]
+        k: [B, H_K, M, D_H]
+        v: [B, H_K, M, D_H]
+        index: [B, H_K, N, TOP_K]
+        block_size: int
+        sm_scale: float
+    
+    Returns:
+        out: [B, H_Q, N, D_H]
     """
     B, H_Q, N, D_H = q.shape
     _, H_K, M, _ = k.shape
     _, _, _, TOP_K = index.shape
     
-    out = torch.empty_like(q)
-    BLOCK_D = triton.next_power_of_2(D_H)
+    # Create cache key
+    cache_key = (B, H_Q, H_K, N, M, D_H, TOP_K, block_size, sm_scale)
     
-    # Use batched kernel for larger N
-    if N >= 32:
-        BLOCK_M = 16
-        grid = (B, H_Q, triton.cdiv(N, BLOCK_M))
-        _sparse_attention_fwd_kernel_v2[grid](
-            q, k, v, index, out,
-            sm_scale,
-            q.stride(0), q.stride(1), q.stride(2), q.stride(3),
-            k.stride(0), k.stride(1), k.stride(2), k.stride(3),
-            v.stride(0), v.stride(1), v.stride(2), v.stride(3),
-            index.stride(0), index.stride(1), index.stride(2), index.stride(3),
-            out.stride(0), out.stride(1), out.stride(2), out.stride(3),
-            H_Q=H_Q, H_K=H_K,
-            N=N, M=M, D_H=D_H,
-            TOP_K=TOP_K, BS=block_size,
-            BLOCK_M=BLOCK_M, BLOCK_D=BLOCK_D,
+    if cache_key not in _kernel_cache:
+        kernel = tilelang_sparse_attention_kernel(
+            batch=B,
+            heads_q=H_Q,
+            heads_kv=H_K,
+            seq_len=N,
+            kv_len=M,
+            dim=D_H,
+            scale=sm_scale,
+            block_size=block_size,
+            top_k=TOP_K,
         )
+        _kernel_cache[cache_key] = kernel
     else:
-        grid = (B, H_Q, N)
-        _sparse_attention_fwd_kernel[grid](
-            q, k, v, index, out,
-            sm_scale,
-            q.stride(0), q.stride(1), q.stride(2), q.stride(3),
-            k.stride(0), k.stride(1), k.stride(2), k.stride(3),
-            v.stride(0), v.stride(1), v.stride(2), v.stride(3),
-            index.stride(0), index.stride(1), index.stride(2), index.stride(3),
-            out.stride(0), out.stride(1), out.stride(2), out.stride(3),
-            H_Q=H_Q, H_K=H_K,
-            N=N, M=M, D_H=D_H,
-            TOP_K=TOP_K, BS=block_size,
-            BLOCK_D=BLOCK_D,
-        )
+        kernel = _kernel_cache[cache_key]
     
+    # Ensure index is int32
+    if index.dtype != torch.int32:
+        index = index.to(torch.int32)
+    
+    out = kernel(q, k, v, index)
     return out
