@@ -1,4 +1,4 @@
-// Executing in container match-test: cat /partition-data/match_fast2.cpp
+// Solution for approximate pattern matching with 1 mismatch allowed
 #include <iostream>
 #include <vector>
 #include <cstdint>
@@ -9,9 +9,34 @@
 #include <cstring>
 #include <chrono>
 #include <algorithm>
-// #include <immintrin.h>  // No AVX-512 on local CPU
+#include <immintrin.h>
 #include <omp.h>
 #include <sched.h>
+#include <sys/socket.h>
+#include <arpa/inet.h>
+
+/* ==================== 功耗监测 ==================== */
+int g_sock = -1;
+
+void init_power_client() {
+    g_sock = socket(AF_INET, SOCK_STREAM, 0);
+    if (g_sock < 0) return;
+
+    struct sockaddr_in serv_addr;
+    serv_addr.sin_family = AF_INET;
+    serv_addr.sin_port = htons(19937);
+
+    if (inet_pton(AF_INET, "127.0.0.1", &serv_addr.sin_addr) <= 0) {
+        close(g_sock);
+        g_sock = -1;
+        return;
+    }
+
+    if (connect(g_sock, (struct sockaddr *)&serv_addr, sizeof(serv_addr)) < 0) {
+        close(g_sock);
+        g_sock = -1;
+    }
+}
 
 struct MappedFile {
     int fd; void* data; size_t size;
@@ -86,16 +111,12 @@ void fix_cpu_affinity() {
     sched_setaffinity(0, sizeof(cpuset), &cpuset);
 }
 
-// 检查是否匹配（不匹配≤1）- 简单标量版本
+// AVX-512 快速匹配检查
 inline bool is_match(const uint8_t* text, const uint8_t* pattern) {
-    int mismatches = 0;
-    for (int i = 0; i < PATTERN_LEN; ++i) {
-        if (text[i] != pattern[i]) {
-            mismatches++;
-            if (mismatches > 1) return false;
-        }
-    }
-    return true;
+    __m512i text_vec = _mm512_loadu_si512((const __m512i*)text);
+    __m512i pat_vec = _mm512_loadu_si512((const __m512i*)pattern);
+    __mmask64 eq_mask = _mm512_cmpeq_epi8_mask(text_vec, pat_vec);
+    return _mm_popcnt_u64(eq_mask) >= 63;  // 至少63个字符匹配
 }
 
 int main(int argc, char** argv) {
@@ -105,6 +126,7 @@ int main(int argc, char** argv) {
     }
 
     fix_cpu_affinity();  // 设置CPU亲和性
+    init_power_client();  // 初始化功耗监测
 
     MappedFile f_pat(argv[2]);
     const uint8_t* p_ptr = (const uint8_t*)f_pat.data;
@@ -156,8 +178,8 @@ int main(int argc, char** argv) {
         #pragma omp parallel
         {
             uint64_t local_matches = 0;
-            uint32_t candidates_buf[512];  // 固定大小数组
-            uint8_t checked[512] = {0};  // 用 uint8_t 代替 vector<bool>
+            uint32_t candidates_buf[2048];  // 栈上分配，足够大
+            uint8_t checked[2048] = {0};
 
             #pragma omp for schedule(static, 32768)
             for (uint64_t i = 0; i < text_windows; ++i) {
@@ -221,8 +243,8 @@ int main(int argc, char** argv) {
         perror("Output file open failed");
     }
 
-    std::cout << "Total matches: " << total_matches << std::endl;
     std::cout << "Time: " << duration << "s" << std::endl;
 
+    if (g_sock >= 0) close(g_sock);
     return 0;
 }
