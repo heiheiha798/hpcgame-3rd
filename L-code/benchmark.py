@@ -30,14 +30,14 @@ except ImportError:
 def get_problem_size(set_name):
     # (B, H_Q, H_K, N, M, D_H, TOP_K, BS)
     if set_name == "small":
-        return [(1, 16, 1, 128, 128, 64, 4, 64)]
+        return [(1, 16, 1, 128, 128, 64, 4, 32)]
     elif set_name == "medium":
-        return [(1, 64, 4, 1024, 1024, 64, 16, 64)]
+        return [(2, 64, 4, 1024, 1024, 64, 16, 64)]
     elif set_name == "large":
         return [
             # B, H_Q, H_K, N, M, D_H, TOP_K, BS
-            (1, 64, 4, 4096, 4096, 128, 32, 64),
-            (2, 64, 4, 8192, 8192, 128, 64, 64),
+            (4, 64, 4, 4096, 4096, 128, 32, 64),
+            (8, 64, 4, 8192, 8192, 128, 32, 64),
         ]
     elif set_name == "all":
          return get_problem_size("small") + get_problem_size("medium") + get_problem_size("large")
