@@ -38,6 +38,23 @@ void init_power_client() {
     }
 }
 
+std::pair<double, double> get_power() {
+    if (g_sock < 0) return {0.0, 0.0};
+
+    const char* msg = "GET\n";
+    send(g_sock, msg, strlen(msg), 0);
+
+    char buffer[128] = {0};
+    int valread = read(g_sock, buffer, 128);
+
+    if (valread > 0) {
+        double cpu, other;
+        sscanf(buffer, "%lf %lf", &cpu, &other);
+        return {cpu, other};
+    }
+    return {0.0, 0.0};
+}
+
 struct MappedFile {
     int fd; void* data; size_t size;
     MappedFile(const char* fn) {
@@ -58,6 +75,7 @@ const int CHUNK_SIZE = 8;
 const int HASH_BLOCK_SIZE = 4;  // 哈希块大小（字节）
 const int NUM_HASH_BLOCKS = 16; // 64字节分成16块
 const uint32_t HASH_TABLE_SIZE = 16384;  // 哈希表大小
+const int MAX_CANDIDATES = 4096;  // 候选缓冲区大小
 
 // CPU 亲和性设置
 std::vector<int> parse_cpu_range(const std::string& s) {
@@ -178,12 +196,23 @@ int main(int argc, char** argv) {
         #pragma omp parallel
         {
             uint64_t local_matches = 0;
-            uint32_t candidates_buf[2048];  // 栈上分配，足够大
-            uint8_t checked[2048] = {0};
+            std::vector<uint32_t> candidates_buf(MAX_CANDIDATES);
+            std::vector<uint8_t> checked(K, 0);  // 大小为K，不是固定2048
 
             #pragma omp for schedule(static, 32768)
             for (uint64_t i = 0; i < text_windows; ++i) {
                 const uint8_t* current_text = text + i;
+
+                // 每10000个窗口检查一次功耗
+                if (i % 10000 == 0 && g_sock >= 0) {
+                    auto power = get_power();
+                    double total_power = power.first + power.second;
+                    // 如果总功耗超过550W，短暂休眠
+                    if (total_power > 550.0) {
+                        usleep(1000);  // 休眠1ms
+                    }
+                }
+
                 int num_candidates = 0;
 
                 // 使用哈希索引快速筛选候选模式串
@@ -191,11 +220,13 @@ int main(int argc, char** argv) {
                     uint32_t text_hash = *(const uint32_t*)(current_text + h * HASH_BLOCK_SIZE);
                     uint32_t hash_idx = text_hash % HASH_TABLE_SIZE;
 
-                    for (auto& entry : hash_table[hash_idx]) {
+                    for (const auto& entry : hash_table[hash_idx]) {
                         uint32_t pid = entry.first;
                         uint8_t block_id = entry.second;
                         if (patterns[pid].hash_blocks[block_id] == text_hash) {
-                            candidates_buf[num_candidates++] = pid;
+                            if (num_candidates < MAX_CANDIDATES) {
+                                candidates_buf[num_candidates++] = pid;
+                            }
                         }
                     }
                 }
