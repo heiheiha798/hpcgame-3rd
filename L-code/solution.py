@@ -45,6 +45,9 @@ def tilelang_sparse_attention_kernel(batch, heads_q, heads_kv, seq_len, kv_len, 
     
     NV = tilelang.cdiv(dim, BV)
     
+    qk_policy = T.GemmWarpPolicy.FullCol if top_k >= 32 else T.GemmWarpPolicy.FullRow
+    pv_policy = T.GemmWarpPolicy.FullCol if top_k >= 32 else T.GemmWarpPolicy.FullRow
+
     @T.prim_func
     def sparse_attn_main(
         Q: T.Tensor(q_shape, dtype),
@@ -105,7 +108,7 @@ def tilelang_sparse_attention_kernel(batch, heads_q, heads_kv, seq_len, kv_len, 
                             )
                     
                     # QK^T: [G, BS]
-                    T.gemm(Q_shared, K_shared, acc_s, transpose_B=True, policy=T.GemmWarpPolicy.FullRow)
+                    T.gemm(Q_shared, K_shared, acc_s, transpose_B=True, policy=qk_policy)
                     
                     # Online softmax (skip rescale on first block)
                     if i == 0:
@@ -139,7 +142,7 @@ def tilelang_sparse_attention_kernel(batch, heads_q, heads_kv, seq_len, kv_len, 
                         for gi, vi in T.Parallel(groups, BV):
                             acc_o[gi, vi] *= scores_scale[gi]
                     
-                    if use_shared_acc:
+                    if use_shared_acc and top_k <= 4 and BS <= 32:
                         for gi, si in T.Parallel(groups, BS):
                             acc_s_cast[gi, si] = acc_s[gi, si]
                     else:
@@ -149,7 +152,7 @@ def tilelang_sparse_attention_kernel(batch, heads_q, heads_kv, seq_len, kv_len, 
                     T.copy(V[i_b, i_hk, kv_start : kv_start + BS, i_v * BV : (i_v + 1) * BV], V_shared)
                     
                     # P @ V
-                    T.gemm(acc_s_cast, V_shared, acc_o, policy=T.GemmWarpPolicy.FullRow)
+                    T.gemm(acc_s_cast, V_shared, acc_o, policy=pv_policy)
             
             # Normalize by logsum
             for gi, vi in T.Parallel(groups, BV):
