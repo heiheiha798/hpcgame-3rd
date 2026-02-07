@@ -40,7 +40,8 @@ def tilelang_sparse_attention_kernel(batch, heads_q, heads_kv, seq_len, kv_len, 
     BK = BV = tilelang.math.next_power_of_2(dim) if dim <= 128 else 128
     
     num_stages = 2 if (top_k <= 4 and block_size <= 32) else 1
-    threads = 32
+    threads = 64 if (top_k <= 4 or top_k >= 32) else 32
+    use_shared_acc = threads >= 64
     
     NV = tilelang.cdiv(dim, BV)
     
@@ -60,7 +61,10 @@ def tilelang_sparse_attention_kernel(batch, heads_q, heads_kv, seq_len, kv_len, 
             O_shared = T.alloc_shared([groups, BV], dtype)
             
             acc_s = T.alloc_fragment([groups, BS], accum_dtype)
-            acc_s_cast = T.alloc_fragment([groups, BS], dtype)
+            if use_shared_acc:
+                acc_s_cast = T.alloc_shared([groups, BS], dtype)
+            else:
+                acc_s_cast = T.alloc_fragment([groups, BS], dtype)
             acc_o = T.alloc_fragment([groups, BV], accum_dtype)
             scores_max = T.alloc_fragment([groups], accum_dtype)
             scores_max_prev = T.alloc_fragment([groups], accum_dtype)
@@ -135,7 +139,11 @@ def tilelang_sparse_attention_kernel(batch, heads_q, heads_kv, seq_len, kv_len, 
                         for gi, vi in T.Parallel(groups, BV):
                             acc_o[gi, vi] *= scores_scale[gi]
                     
-                    T.copy(acc_s, acc_s_cast)
+                    if use_shared_acc:
+                        for gi, si in T.Parallel(groups, BS):
+                            acc_s_cast[gi, si] = acc_s[gi, si]
+                    else:
+                        T.copy(acc_s, acc_s_cast)
                     
                     # Load V block: V[b, hk, kv_start:kv_start+BS, v_chunk]
                     T.copy(V[i_b, i_hk, kv_start : kv_start + BS, i_v * BV : (i_v + 1) * BV], V_shared)
