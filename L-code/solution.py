@@ -91,36 +91,51 @@ def tilelang_sparse_attention_kernel(batch, heads_q, heads_kv, seq_len, kv_len, 
                     # Load K block: K[b, hk, kv_start:kv_start+BS, :]
                     T.copy(K[i_b, i_hk, kv_start : kv_start + BS, :], K_shared)
                     
-                    # Causal mask: only attend to positions <= current query position
-                    for gi, si in T.Parallel(groups, BS):
-                        acc_s[gi, si] = T.if_then_else(
-                            i_n >= (kv_start + si), 0, -T.infinity(acc_s.dtype)
-                        )
+                    # Causal mask: full block or only partial for the current block
+                    if i_n >= (kv_start + BS - 1):
+                        T.fill(acc_s, 0)
+                    else:
+                        for gi, si in T.Parallel(groups, BS):
+                            acc_s[gi, si] = T.if_then_else(
+                                i_n >= (kv_start + si), 0, -T.infinity(acc_s.dtype)
+                            )
                     
                     # QK^T: [G, BS]
                     T.gemm(Q_shared, K_shared, acc_s, transpose_B=True, policy=T.GemmWarpPolicy.FullRow)
                     
-                    # Online softmax
-                    T.copy(scores_max, scores_max_prev)
-                    T.fill(scores_max, -T.infinity(accum_dtype))
-                    T.reduce_max(acc_s, scores_max, dim=1, clear=True)
-                    
-                    for gi in T.Parallel(groups):
-                        scores_scale[gi] = T.exp2(scores_max_prev[gi] * tl_scale - scores_max[gi] * tl_scale)
-                    
-                    for gi, si in T.Parallel(groups, BS):
-                        acc_s[gi, si] = T.exp2(acc_s[gi, si] * tl_scale - scores_max[gi] * tl_scale)
-                    
-                    T.reduce_sum(acc_s, scores_sum, dim=1)
-                    
-                    for gi in T.Parallel(groups):
-                        logsum[gi] = logsum[gi] * scores_scale[gi] + scores_sum[gi]
+                    # Online softmax (skip rescale on first block)
+                    if i == 0:
+                        T.fill(scores_max, -T.infinity(accum_dtype))
+                        T.reduce_max(acc_s, scores_max, dim=1, clear=True)
+                        
+                        for gi, si in T.Parallel(groups, BS):
+                            acc_s[gi, si] = T.exp2(acc_s[gi, si] * tl_scale - scores_max[gi] * tl_scale)
+                        
+                        T.reduce_sum(acc_s, scores_sum, dim=1)
+                        
+                        for gi in T.Parallel(groups):
+                            logsum[gi] = scores_sum[gi]
+                    else:
+                        T.copy(scores_max, scores_max_prev)
+                        T.fill(scores_max, -T.infinity(accum_dtype))
+                        T.reduce_max(acc_s, scores_max, dim=1, clear=True)
+                        
+                        for gi in T.Parallel(groups):
+                            scores_scale[gi] = T.exp2(scores_max_prev[gi] * tl_scale - scores_max[gi] * tl_scale)
+                        
+                        for gi, si in T.Parallel(groups, BS):
+                            acc_s[gi, si] = T.exp2(acc_s[gi, si] * tl_scale - scores_max[gi] * tl_scale)
+                        
+                        T.reduce_sum(acc_s, scores_sum, dim=1)
+                        
+                        for gi in T.Parallel(groups):
+                            logsum[gi] = logsum[gi] * scores_scale[gi] + scores_sum[gi]
+                        
+                        # Rescale previous output
+                        for gi, vi in T.Parallel(groups, BV):
+                            acc_o[gi, vi] *= scores_scale[gi]
                     
                     T.copy(acc_s, acc_s_cast)
-                    
-                    # Rescale previous output
-                    for gi, vi in T.Parallel(groups, BV):
-                        acc_o[gi, vi] *= scores_scale[gi]
                     
                     # Load V block: V[b, hk, kv_start:kv_start+BS, v_chunk]
                     T.copy(V[i_b, i_hk, kv_start : kv_start + BS, i_v * BV : (i_v + 1) * BV], V_shared)
