@@ -9,7 +9,7 @@ find_package(MPI REQUIRED)
 
 add_executable(mr_spgemm_topk
 	src/main.cpp
-	src/spgemm.cpp
+	src/spgemm_naive.cpp
 )
 
 target_link_libraries(mr_spgemm_topk PRIVATE MPI::MPI_CXX)
