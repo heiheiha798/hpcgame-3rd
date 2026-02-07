@@ -39,7 +39,7 @@ def tilelang_sparse_attention_kernel(batch, heads_q, heads_kv, seq_len, kv_len, 
     BS = block_size
     BK = BV = tilelang.math.next_power_of_2(dim) if dim <= 128 else 128
     
-    num_stages = 1
+    num_stages = 2 if (top_k <= 4 and block_size <= 32) else 1
     threads = 32
     
     NV = tilelang.cdiv(dim, BV)
