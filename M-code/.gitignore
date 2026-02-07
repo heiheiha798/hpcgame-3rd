@@ -3,3 +3,4 @@ build
 out.txt
 __pycache__
 data*
+test_*
