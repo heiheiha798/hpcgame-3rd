@@ -9,7 +9,7 @@ from tilelang import language as T
     pass_configs={
         tilelang.PassConfigKey.TL_ENABLE_FAST_MATH: True,
         tilelang.PassConfigKey.TL_DISABLE_TMA_LOWER: True,
-        tilelang.PassConfigKey.TL_DISABLE_WARP_SPECIALIZED: True,
+        tilelang.PassConfigKey.TL_DISABLE_WARP_SPECIALIZED: False,
     },
 )
 def tilelang_sparse_attention_kernel(batch, heads_q, heads_kv, seq_len, kv_len, dim, scale, block_size, top_k):
@@ -39,7 +39,7 @@ def tilelang_sparse_attention_kernel(batch, heads_q, heads_kv, seq_len, kv_len, 
     BS = block_size
     BK = BV = tilelang.math.next_power_of_2(dim) if dim <= 128 else 128
     
-    num_stages = 2
+    num_stages = 1
     threads = 32
     
     NV = tilelang.cdiv(dim, BV)
