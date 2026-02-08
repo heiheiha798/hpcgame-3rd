@@ -119,15 +119,8 @@ ComputeResult spgemm_topk(const std::vector<Triplet>& A_local,
         // 提取 Top-K
         int actual_k = std::min((int)spa_indices.size(), topK);
         if (actual_k > 0) {
-            // 使用 nth_element 将最大的 k 个放到前面
-            std::nth_element(spa_indices.begin(), spa_indices.begin() + actual_k - 1, spa_indices.end(),
-                [&](int j1, int j2) {
-                    if (spa[j1] != spa[j2]) return spa[j1] > spa[j2];
-                    return j1 < j2;
-                });
-            
-            // 局部排序前 k 个
-            std::sort(spa_indices.begin(), spa_indices.begin() + actual_k,
+            // 使用 partial_sort 直接获取前 k 个最大的并排序
+            std::partial_sort(spa_indices.begin(), spa_indices.begin() + actual_k, spa_indices.end(),
                 [&](int j1, int j2) {
                     if (spa[j1] != spa[j2]) return spa[j1] > spa[j2];
                     return j1 < j2;
