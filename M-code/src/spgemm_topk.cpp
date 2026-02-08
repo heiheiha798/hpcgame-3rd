@@ -22,23 +22,15 @@ ComputeResult spgemm_topk(const std::vector<Triplet>& A_local,
     std::vector<int> B_displs(size + 1, 0);
     for (int i = 0; i < size; ++i) B_displs[i+1] = B_displs[i] + B_counts[i];
 
-    std::vector<Triplet> B_all(B_displs[size]);
-    // 使用 MPI_BYTE 传输，长度需要乘以 sizeof(Triplet)
-    MPI_Allgatherv(B_local.data(), local_B_count * sizeof(Triplet), MPI_BYTE,
-                   B_all.data(), B_counts.data(), B_displs.data(), MPI_BYTE, // 假设底层已处理位移
-                   comm);
-    
     // 修正位移：如果是用 MPI_BYTE，displs 和 counts 都得乘以 sizeof(Triplet)
-    // 但更稳妥的做法是手动循环 Allgatherv 逻辑或修正参数
-    {
-        std::vector<int> B_counts_bytes(size), B_displs_bytes(size + 1, 0);
-        for(int i=0; i<size; ++i) {
-            B_counts_bytes[i] = B_counts[i] * sizeof(Triplet);
-            B_displs_bytes[i+1] = B_displs_bytes[i] + B_counts_bytes[i];
-        }
-        MPI_Allgatherv(B_local.data(), B_counts_bytes[rank], MPI_BYTE,
-                       B_all.data(), B_counts_bytes.data(), B_displs_bytes.data(), MPI_BYTE, comm);
+    std::vector<int> B_counts_bytes(size), B_displs_bytes(size + 1, 0);
+    for(int i=0; i<size; ++i) {
+        B_counts_bytes[i] = B_counts[i] * sizeof(Triplet);
+        B_displs_bytes[i+1] = B_displs_bytes[i] + B_counts_bytes[i];
     }
+    std::vector<Triplet> B_all(B_displs[size]);
+    MPI_Allgatherv(B_local.data(), B_counts_bytes[rank], MPI_BYTE,
+                   B_all.data(), B_counts_bytes.data(), B_displs_bytes.data(), MPI_BYTE, comm);
 
     // 建立 B 的 CSR 索引以便快速行查询
     int max_k = 0, max_j = 0;
@@ -160,7 +152,7 @@ ComputeResult spgemm_topk(const std::vector<Triplet>& A_local,
 
     ComputeResult res;
     res.local_txt = oss.str();
-    res.t_shuffle = (t_shuffle_a - t_start);
+    res.t_shuffle = (t_shuffle_a - t_shuffle_b);
     res.t_compute = t_end - t_shuffle_a;
     res.t_row_reduce = 0; 
     return res;
