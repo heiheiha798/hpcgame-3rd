@@ -95,6 +95,7 @@ ComputeResult spgemm_topk(const std::vector<Triplet>& A_local,
     while (a_ptr < A_owned.size()) {
         int curr_i = A_owned[a_ptr].r;
         spa_indices.clear();
+        spa_indices.reserve(topK * 4);  // 预分配空间，减少重分配
 
         // 计算当前行 C_i,*
         while (a_ptr < A_owned.size() && A_owned[a_ptr].r == curr_i) {
