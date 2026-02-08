@@ -33,13 +33,16 @@ ComputeResult spgemm_topk(const std::vector<Triplet>& A_local,
                    B_all.data(), B_counts_bytes.data(), B_displs_bytes.data(), MPI_BYTE, comm);
 
     // 建立 B 的 CSR 索引以便快速行查询
-    int max_k = 0, max_j = 0;
+    int max_k = 0;
     for (const auto& t : B_all) {
         if (t.r > max_k) max_k = t.r;
-        if (t.c > max_j) max_j = t.c;
     }
     std::vector<size_t> b_row_ptr(max_k + 2, 0);
-    for (const auto& t : B_all) b_row_ptr[t.r + 1]++;
+    int max_j = 0;
+    for (const auto& t : B_all) {
+        b_row_ptr[t.r + 1]++;
+        if (t.c > max_j) max_j = t.c;
+    }
     for (int i = 0; i <= max_k; ++i) b_row_ptr[i+1] += b_row_ptr[i];
     std::vector<std::pair<int, double>> b_cols_vals(B_all.size());
     std::vector<size_t> b_tmp_ptr = b_row_ptr;
@@ -87,9 +90,9 @@ ComputeResult spgemm_topk(const std::vector<Triplet>& A_local,
 
     // === 阶段 3: 本地逐行 SpGEMM + Top-K ===
     std::ostringstream oss;
-    std::vector<double> spa(max_j + 1, 0.0);       // 稠密累加器
-    std::vector<int> spa_indices;                 // 记录当前行非零位置
-    std::vector<bool> spa_set(max_j + 1, false);  // 快速标记位
+    std::vector<double> spa(max_j + 1, 0.0);      // 稠密累加器
+    std::vector<int> spa_indices;                // 记录当前行非零位置
+    std::vector<char> spa_set(max_j + 1, 0);     // 快速标记位，char比bool避免位操作
 
     size_t a_ptr = 0;
     while (a_ptr < A_owned.size()) {
@@ -138,7 +141,7 @@ ComputeResult spgemm_topk(const std::vector<Triplet>& A_local,
         // 重置 SPA (只重置修改过的部分，复杂度与该行非零元数成正比)
         for (int j : spa_indices) {
             spa[j] = 0.0;
-            spa_set[j] = false;
+            spa_set[j] = 0;
         }
     }
 
