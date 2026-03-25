@@ -1,39 +1,3 @@
-"""
-Sequence Packing + MLP Offloading Prefiller
-============================================
-
-优化总结:
----------
-本次优化解决了两个关键问题，将运行时间从~19s降低到~14.4s：
-
-1. 序列打包 (Sequence Packing)
-   - 原问题: 每层对每个prompt串行计算，导致kernel launch开销巨大
-   - 解决方案: 将所有序列拼接成单个[1, Total_Tokens]张量，利用flash attention的varlen模式
-   - 关键实现: 
-     * 创建cu_seqlens累积长度张量 [0, len1, len1+len2, ...]
-     * 构建packed position_ids，每个序列从0开始重新编号
-     * 传递cu_seq_lens_q/k和max_length_q/k给FlashAttentionKwargs
-
-2. CUDA Stream同步Bug (Critical!)
-   - 原问题: MLP offloading使用ping-pong buffer，原代码用event.wait()同步
-   - 错误根因: event.wait()只阻塞CPU host，不阻塞CUDA stream！
-     导致transfer stream在default stream还在使用buffer时就开始覆盖写入
-   - 解决方案:
-     * 用 torch.cuda.current_stream().wait_event(event) 让default stream等待transfer stream
-     * 用 transfer_stream.wait_event(compute_done_event) 让transfer stream等待default stream
-   - 关键点: stream-to-stream同步必须用stream.wait_event()，而非event.wait()
-
-Debug过程:
-----------
-1. 实现packing后loss从0.5-2.0跳到8-12（完全错误）
-2. 测试发现N<=11(5184 tokens)正确，N>=12(5936 tokens)错误 -> 与数据量相关
-3. 单独测试model()直接调用 -> 正确 -> 排除packing逻辑问题  
-4. 测试layer-by-layer无MLP offloading -> 正确 -> 问题在offloading
-5. 定位到stream同步: 大batch时GPU计算时间长，prefetch覆盖了正在使用的buffer
-6. 添加torch.cuda.synchronize()验证 -> 正确但太慢
-7. 最终用正确的stream-to-stream同步替代，兼顾正确性和性能
-"""
-
 import time
 import json
 import torch
