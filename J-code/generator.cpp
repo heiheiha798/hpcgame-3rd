@@ -6,10 +6,10 @@
 #include <cstring>
 #include <algorithm>
 
-const size_t TEXT_SIZE_GB = 1;         
-const size_t PATTERN_COUNT = 8;      
-const size_t PATTERN_LEN = 64;         
-const size_t CHUNK_SIZE = 64 * 1024 * 1024; 
+const size_t TEXT_SIZE_GB = 1;
+const size_t PATTERN_COUNT = 512;      // 512个模式串
+const size_t PATTERN_LEN = 64;
+const size_t CHUNK_SIZE = 64 * 1024 * 1024;
 const size_t INJECTION_RATE = 2000;     
 
 struct RandomGen {
