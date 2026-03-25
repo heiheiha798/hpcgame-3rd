@@ -11,7 +11,6 @@ ComputeResult spgemm_topk(const std::vector<Triplet>& A_local,
     int rank, size;
     MPI_Comm_rank(comm, &rank);
     MPI_Comm_size(comm, &size);
-    double t_start = MPI_Wtime();
 
     // === 阶段 1: 全量同步矩阵 B ===
     // 将所有 B 的分片收集到每个进程，形成完整的 B

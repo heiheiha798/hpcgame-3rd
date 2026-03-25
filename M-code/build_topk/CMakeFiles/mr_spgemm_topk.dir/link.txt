@@ -1,0 +1,1 @@
+/usr/bin/c++ -O3 -DNDEBUG CMakeFiles/mr_spgemm_topk.dir/src/main.cpp.o CMakeFiles/mr_spgemm_topk.dir/src/spgemm_topk.cpp.o -o mr_spgemm_topk  -Wl,-rpath,/usr/lib/x86_64-linux-gnu/openmpi/lib /usr/lib/x86_64-linux-gnu/openmpi/lib/libmpi_cxx.so /usr/lib/x86_64-linux-gnu/openmpi/lib/libmpi.so 
