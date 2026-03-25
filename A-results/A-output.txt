@@ -1,0 +1,37 @@
+program quine
+    implicit none
+    character(len=*), parameter :: code = &
+        'program quine
+    implicit none
+    character(len=*), parameter :: code = &
+        '!!STRING!!'
+    character(len=1000) :: temp
+    integer :: i, j
+    temp = code
+    j = 1
+    do i = 1, len_trim(temp)
+        if (temp(i:i+9) == '!!STRING!!') then
+            write(*,'(a)',advance='no') code
+            j = i + 10
+            exit
+        else
+            write(*,'(a)',advance='no') temp(i:i)
+        end if
+    end do
+    print '(a)', temp(j:len_trim(temp))
+end program quine'
+    character(len=1000) :: temp
+    integer :: i, j
+    temp = code
+    j = 1
+    do i = 1, len_trim(temp)
+        if (temp(i:i+9) == '!!STRING!!') then
+            write(*,'(a)',advance='no') code
+            j = i + 10
+            exit
+        else
+            write(*,'(a)',advance='no') temp(i:i)
+        end if
+    end do
+    print '(a)', temp(j:len_trim(temp))
+end program quine
