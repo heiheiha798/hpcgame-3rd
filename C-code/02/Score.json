@@ -1,0 +1,46 @@
+{
+  "version": 0,
+  "jobs": [
+    {
+      "name": "Test 1 (N=50000000)",
+      "score": 100,
+      "scoreScale": 20,
+      "status": "Accepted",
+      "tests": null,
+      "summary": "Time: 0.3472s (goal: 0.35s)\nScore: 20.00 / 20\n<br /><pre>Elapsed: 0.347193s\n769960736317.68\n174.9963\n2805.1650\n</pre>"
+    },
+    {
+      "name": "Test 2 (N=500000000)",
+      "score": 100,
+      "scoreScale": 20,
+      "status": "Accepted",
+      "tests": null,
+      "summary": "Time: 3.4648s (goal: 3.50s)\nScore: 20.00 / 20\n<br /><pre>Elapsed: 3.46484s\n7699761983545.20\n174.9953\n2774.2900\n</pre>"
+    },
+    {
+      "name": "Test 3 (N=1000000000)",
+      "score": 100,
+      "scoreScale": 20,
+      "status": "Accepted",
+      "tests": null,
+      "summary": "Time: 6.9291s (goal: 7.00s)\nScore: 20.00 / 20\n<br /><pre>Elapsed: 6.92905s\n15399538243002.15\n174.9951\n2828.6000\n</pre>"
+    },
+    {
+      "name": "Test 4 (N=5000000000)",
+      "score": 100,
+      "scoreScale": 20,
+      "status": "Accepted",
+      "tests": null,
+      "summary": "Time: 34.6501s (goal: 35.00s)\nScore: 20.00 / 20\n<br /><pre>Elapsed: 34.6501s\n76997485531598.78\n174.9949\n2784.8400\n</pre>"
+    },
+    {
+      "name": "Test 5 (N=10000000000)",
+      "score": 100,
+      "scoreScale": 20,
+      "status": "Accepted",
+      "tests": null,
+      "summary": "Time: 69.3346s (goal: 72.00s)\nScore: 20.00 / 20\n<br /><pre>Elapsed: 69.3346s\n153995417334192.03\n174.9949\n2815.4850\n</pre>"
+    }
+  ],
+  "summary": "Total Score: 100.00 / 100<br/>Scoring: min(20, 20^(t₀/t)) where t₀ is the goal time"
+}

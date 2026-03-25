@@ -1,0 +1,46 @@
+{
+  "version": 0,
+  "jobs": [
+    {
+      "name": "Test 1 (N=50000000)",
+      "score": 27.988174631723734,
+      "scoreScale": 20,
+      "status": "Partial",
+      "tests": null,
+      "summary": "Time: 0.6088s (goal: 0.35s)\nScore: 5.60 / 20\n<br /><pre>769960736317.68\n174.9963\n2805.1650\nElapsed: 0.608767s\n</pre>"
+    },
+    {
+      "name": "Test 2 (N=500000000)",
+      "score": 28.5349101943496,
+      "scoreScale": 20,
+      "status": "Partial",
+      "tests": null,
+      "summary": "Time: 6.0201s (goal: 3.50s)\nScore: 5.71 / 20\n<br /><pre>Elapsed: 6.02005s\n7699761983545.20\n174.9953\n2774.2900\n</pre>"
+    },
+    {
+      "name": "Test 3 (N=1000000000)",
+      "score": 28.57252624671086,
+      "scoreScale": 20,
+      "status": "Partial",
+      "tests": null,
+      "summary": "Time: 12.0310s (goal: 7.00s)\nScore: 5.71 / 20\n<br /><pre>Elapsed: 12.031s\n15399538243002.14\n174.9951\n2828.6000\n</pre>"
+    },
+    {
+      "name": "Test 4 (N=5000000000)",
+      "score": 28.08945079444181,
+      "scoreScale": 20,
+      "status": "Partial",
+      "tests": null,
+      "summary": "Time: 60.7493s (goal: 35.00s)\nScore: 5.62 / 20\n<br /><pre>Elapsed: 60.7493s\n76997485531598.80\n174.9949\n2784.8400\n</pre>"
+    },
+    {
+      "name": "Test 5 (N=10000000000)",
+      "score": 29.513488726124574,
+      "scoreScale": 20,
+      "status": "Partial",
+      "tests": null,
+      "summary": "Time: 121.4890s (goal: 72.00s)\nScore: 5.90 / 20\n<br /><pre>Elapsed: 121.489s\n153995417334192.00\n174.9949\n2815.4850\n</pre>"
+    }
+  ],
+  "summary": "Total Score: 28.54 / 100<br/>Scoring: min(20, 20^(t₀/t)) where t₀ is the goal time"
+}
